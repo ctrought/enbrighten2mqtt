@@ -145,7 +145,7 @@ never stored:
 
 ```bash
 docker run --rm -it -v /srv/enbrighten2mqtt:/data \
-  ghcr.io/ctrought/enbrighten2mqtt:latest login --creds /app/secrets/oem.json
+  ghcr.io/ctrought/enbrighten2mqtt:latest login
 ```
 
 With the [Podman quadlet](#podman-quadlet), use its named volume instead, as root
@@ -153,18 +153,17 @@ for a rootful install:
 
 ```bash
 podman run --rm -it -v enbrighten2mqtt-data:/data \
-  ghcr.io/ctrought/enbrighten2mqtt:latest login --creds /app/secrets/oem.json
+  ghcr.io/ctrought/enbrighten2mqtt:latest login
 ```
 
 That writes `devices.json` into the volume. Then run the bridge without
 `ENBRIGHTEN_EMAIL` and `ENBRIGHTEN_PASSWORD`. It uses the cached keys and never
-contacts the cloud. `--creds` points at the [app constants](#app-constants) baked
-into the image. From a source checkout the command is just `enbrighten2mqtt login`.
+contacts the cloud. From a source checkout the command is just
+`enbrighten2mqtt login`.
 
 Without a stored password, new lights aren't added automatically. The log names
 any unknown Tuya device it finds, and you run `login` again, then restart. DIY
-scenes are imported the same way, with
-`scenes import --creds /app/secrets/oem.json`.
+scenes are imported the same way, with `scenes import`.
 
 ### Without the cloud
 
@@ -360,7 +359,7 @@ and troubleshooting.
 | Command | What it does |
 |---|---|
 | `enbrighten2mqtt serve` | Runs the MQTT bridge. This is what the container does |
-| `enbrighten2mqtt login` | Fetches device keys into `devices.json`. Prompts for the email and password and stores neither |
+| `enbrighten2mqtt login` | Fetches device keys into `devices.json`. Prompts for the password, and for the email unless `ENBRIGHTEN_EMAIL` is set. Stores neither |
 | `enbrighten2mqtt list` | Shows cached devices |
 | `enbrighten2mqtt discover` | Finds lights on the LAN and shows their IPs |
 | `enbrighten2mqtt probe --ip <ip> --device-id <id> --local-key <key>` | Tests a connection to one light |
@@ -369,9 +368,8 @@ and troubleshooting.
 | `enbrighten2mqtt scenes capture` | Names scenes as you select them in the app |
 
 In a container, prefix them with `docker exec -it enbrighten2mqtt` (or
-`podman exec -it enbrighten2mqtt`). There, `login` and `scenes import` also need
-`--creds /app/secrets/oem.json`. Restart the bridge after either so it picks up the
-new keys or scenes.
+`podman exec -it enbrighten2mqtt`). Restart the bridge after `login` or
+`scenes import` so it picks up the new keys or scenes.
 
 ## Supported devices
 
@@ -411,7 +409,7 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 | `auto-login failed and no cached devices to fall back on` | Check `ENBRIGHTEN_EMAIL` and `ENBRIGHTEN_PASSWORD`, and that the host can reach the internet, then restart |
 | `auto-login skipped: OEM creds file … not found` | The image has no [app constants](#app-constants). Use the published image, or add `secrets/oem.json` to your own build |
 | `no devices to serve` | Set the account, or provide `devices.json` or a `devices:` list. See [Device keys](#device-keys) |
-| `missing secrets/oem.json` from `login` in a container | Add `--creds /app/secrets/oem.json` |
+| `missing secrets/oem.json` from `login` in a container | The image is older than 0.2.1. Pull the latest, or add `--creds /app/secrets/oem.json` |
 | `found Tuya device … on the LAN; if it's a new light, …` | No password is stored, so new lights aren't added automatically. Run [`login`](#without-storing-your-password), then restart. Other brands' Tuya devices also show this once a day |
 | Lights stop responding after re-pairing | Re-pairing changes the key. Run `enbrighten2mqtt login`, or set `DEVICES_REFRESH=always`, then restart |
 | No lights discovered | The bridge must be on the same broadcast domain and needs host networking. Across VLANs or subnets, set each light's IP in `config.yaml` |
