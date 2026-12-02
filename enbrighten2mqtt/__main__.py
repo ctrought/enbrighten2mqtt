@@ -16,7 +16,6 @@ import argparse
 import getpass
 import json
 import logging
-import os
 import sys
 from pathlib import Path
 
@@ -169,17 +168,22 @@ def _ver(v):
         return None
 
 
-def _creds_default() -> str:
-    # The container sets OEM_CREDS to the baked-in app constants; the bridge
-    # (serve) already honours it, so the one-off commands must too.
-    return os.environ.get("OEM_CREDS") or "secrets/oem.json"
+def _bridge_settings():
+    """The account settings `serve` would use (env > config.yaml > built-in).
 
-
-def _devices_default() -> str:
-    return os.environ.get("DEVICES_FILE") or "devices.json"
+    One-off commands take their defaults from here so they find the same app
+    constants, key cache and account as the bridge; in the container that is
+    /app/secrets/oem.json and /data/devices.json, set by OEM_CREDS/DEVICES_FILE.
+    """
+    from .config import Config, EnbrightenConfig, _env_enbrighten
+    try:
+        return Config.load().enbrighten
+    except Exception:  # noqa: BLE001 - a broken config.yaml mustn't break the CLI
+        return EnbrightenConfig(**_env_enbrighten())
 
 
 def build_parser() -> argparse.ArgumentParser:
+    eb = _bridge_settings()
     p = argparse.ArgumentParser(prog="enbrighten2mqtt")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -189,13 +193,13 @@ def build_parser() -> argparse.ArgumentParser:
     pe.set_defaults(func=cmd_extract_keys)
 
     pl = sub.add_parser("login")
-    pl.add_argument("--creds", default=_creds_default())
-    pl.add_argument("--email")
-    pl.add_argument("--out", default=_devices_default())
+    pl.add_argument("--creds", default=eb.oem_creds)
+    pl.add_argument("--email", default=eb.email)
+    pl.add_argument("--out", default=eb.devices_file)
     pl.set_defaults(func=cmd_login)
 
     pls = sub.add_parser("list")
-    pls.add_argument("--devices", default=_devices_default())
+    pls.add_argument("--devices", default=eb.devices_file)
     pls.set_defaults(func=cmd_list)
 
     pp = sub.add_parser("probe")
@@ -208,23 +212,23 @@ def build_parser() -> argparse.ArgumentParser:
     pc = sub.add_parser("capture")
     pc.add_argument("--device")
     pc.add_argument("--ip")
-    pc.add_argument("--devices", default=_devices_default())
+    pc.add_argument("--devices", default=eb.devices_file)
     pc.add_argument("--out", default="captures")
     pc.set_defaults(func=cmd_capture)
 
     pd = sub.add_parser("discover")
-    pd.add_argument("--devices", default=_devices_default())
+    pd.add_argument("--devices", default=eb.devices_file)
     pd.set_defaults(func=cmd_discover)
 
     psc = sub.add_parser("scenes").add_subparsers(dest="scenes_cmd", required=True)
     for name, func in (("list", cmd_scenes_list), ("import", cmd_scenes_import),
                        ("capture", cmd_scenes_capture)):
         q = psc.add_parser(name)
-        q.add_argument("--devices", default=_devices_default())
+        q.add_argument("--devices", default=eb.devices_file)
         q.set_defaults(func=func)
         if name == "import":
-            q.add_argument("--creds", default=_creds_default())
-            q.add_argument("--email")
+            q.add_argument("--creds", default=eb.oem_creds)
+            q.add_argument("--email", default=eb.email)
         if name == "capture":
             q.add_argument("--device")
 

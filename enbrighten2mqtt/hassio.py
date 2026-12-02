@@ -76,9 +76,12 @@ def apply_addon_options() -> bool:
     else:
         _mqtt_from_supervisor()
 
+    # The image's own ENV already points OEM_CREDS at the baked-in copy, so
+    # "env wins" would make the documented /config/oem.json override dead.
+    # Add-ons can't set env vars, so the user's file always takes priority.
     for path in _OEM_CANDIDATES:
         if os.path.exists(path):
-            _setenv("OEM_CREDS", path)
+            os.environ["OEM_CREDS"] = path
             break
     _setenv("DEVICES_FILE", "/data/devices.json")
     log.info("loaded Home Assistant add-on options")
