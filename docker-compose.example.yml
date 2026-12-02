@@ -1,0 +1,26 @@
+# enbrighten2mqtt for Home Assistant Container, or any Docker host.
+#
+# 1. mkdir -p ./data
+# 2. Set your Enbrighten account and broker below. Alternatively, copy
+#    config.example.yaml to ./data/config.yaml, edit it there and chmod 600 it.
+# 3. docker compose -f docker-compose.example.yml up -d
+#
+# On first start the bridge logs in, fetches the device keys and caches them in
+# ./data/devices.json.
+services:
+  enbrighten2mqtt:
+    image: ghcr.io/ctrought/enbrighten2mqtt:latest
+    container_name: enbrighten2mqtt
+    restart: unless-stopped
+    network_mode: host          # LAN discovery is a UDP broadcast
+    volumes:
+      - ./data:/data            # devices.json, scenes.json, config.yaml (keep private)
+    environment:
+      ENBRIGHTEN_EMAIL: you@example.com
+      ENBRIGHTEN_PASSWORD: ""
+      MQTT_HOST: 192.0.2.10
+      # Any config.yaml key can be set here instead, e.g.:
+      # MQTT_USER: ""
+      # MQTT_PASS: ""
+      # DEVICES_REFRESH: if_missing
+      # LOG_LEVEL: INFO

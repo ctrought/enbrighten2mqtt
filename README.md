@@ -7,8 +7,11 @@ keys and DIY scenes.
 Modeled on [govee2mqtt](https://github.com/wez/govee2mqtt).
 
 > [!NOTE]
-> Tested on one model: Enbrighten Eternity Landscape Lights (`wagmuetuwhn4lgr7`,
-> Tuya LAN protocol 3.5). See [Supported devices](#supported-devices).
+> **Status:** verified on real hardware with one model, Enbrighten Eternity
+> Landscape Lights (`wagmuetuwhn4lgr7`, Tuya LAN protocol 3.5), run as a
+> container and controlled from Home Assistant. Other models, including the
+> eave lights, and the Home Assistant app's install steps are untested. See
+> [Supported devices](#supported-devices).
 
 ## Features
 
@@ -26,6 +29,8 @@ Modeled on [govee2mqtt](https://github.com/wez/govee2mqtt).
 
 - [Quick start](#quick-start)
 - [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Device keys](#device-keys)
 - [Install](#install)
 - [Configuration](#configuration)
 - [Home Assistant entities](#home-assistant-entities)
@@ -43,10 +48,11 @@ Modeled on [govee2mqtt](https://github.com/wez/govee2mqtt).
 ## Quick start
 
 You need an Enbrighten account with the lights already paired in the app, an MQTT
-broker connected to Home Assistant, and a host on the same LAN as the lights.
+broker connected to Home Assistant, and a host on the same LAN as the lights (see
+[Requirements](#requirements)).
 
 ```bash
-docker run -d --name enbrighten2mqtt --network host \
+docker run -d --name enbrighten2mqtt --restart unless-stopped --network host \
   -e ENBRIGHTEN_EMAIL=you@example.com \
   -e ENBRIGHTEN_PASSWORD='your-password' \
   -e MQTT_HOST=your-broker-host \
@@ -54,7 +60,9 @@ docker run -d --name enbrighten2mqtt --network host \
   ghcr.io/ctrought/enbrighten2mqtt:latest
 ```
 
-The lights then appear in Home Assistant through MQTT discovery.
+The lights then appear in Home Assistant through MQTT discovery, under
+**Settings > Devices & services > MQTT**. Podman, Compose and the Home Assistant
+app are covered in [Install](#install).
 
 ## How it works
 
@@ -83,31 +91,131 @@ Tuya plugs, aren't checked again for a day. They're listed in
 The phone app keeps working, because the bridge uses the keys the cloud already
 issued.
 
-## Install
+## Requirements
 
-### Container
+- Home Assistant with the **MQTT** integration and a broker, such as Mosquitto.
+- An Enbrighten account with the lights already paired in the Enbrighten app. The
+  bridge signs in with it to read the lights' keys (see [Device keys](#device-keys)).
+- A host on the **same LAN segment** as the lights, running Docker or Podman with
+  host networking, or Home Assistant OS or Supervised for the app. Discovery
+  listens for the lights' UDP broadcasts (ports 6666 and 6667) and probes the
+  local subnet, so it doesn't cross VLANs or routers. Lights on another subnet need
+  their IP set in `config.yaml`.
+- Internet access only while signing in: on first start, when a light is added or
+  re-paired, and to import DIY scenes.
 
-Use this for Home Assistant Container or Core, or any Docker or Podman host. This
-is the most thoroughly tested option.
+The published image is built for `amd64` and `arm64`.
 
-Run the command in [Quick start](#quick-start), or use Compose:
+## Device keys
 
-```yaml
-services:
-  enbrighten2mqtt:
-    image: ghcr.io/ctrought/enbrighten2mqtt:latest
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      ENBRIGHTEN_EMAIL: you@example.com
-      ENBRIGHTEN_PASSWORD: your-password
-      MQTT_HOST: your-broker-host
-    volumes:
-      - /srv/enbrighten2mqtt:/data
+Each light has a `localKey` that the Enbrighten app receives from the Tuya cloud
+when the light is paired. The bridge signs in to your account with
+`ENBRIGHTEN_EMAIL` and `ENBRIGHTEN_PASSWORD` (or the matching `config.yaml` keys or
+app options), reads the keys and caches them in `devices.json`, written with mode
+600. DIY and edited scenes are imported at the same time.
+
+When it signs in at startup is controlled by `enbrighten.refresh`
+(`DEVICES_REFRESH`, app option `device_refresh`):
+
+| Value | Behaviour |
+|---|---|
+| `if_missing` (default) | Sign in only when there's no cached `devices.json` |
+| `always` | Sign in at every start, refreshing the keys and DIY scenes |
+| `never` | Never sign in. Use `devices.json` or the `devices:` list in `config.yaml` as written |
+
+If signing in fails and a cached `devices.json` exists, the bridge logs a warning
+and uses the cache. With no cache it exits with
+`auto-login failed and no cached devices to fall back on`. A restart policy
+retries, so fix a wrong email or password rather than leaving it to retry.
+
+With the account set, `refresh` not `never` and no `devices:` list in
+`config.yaml`, a LAN rescan that finds an unknown Tuya device also signs in, at
+most once an hour, to check whether it's a new light on your account (see
+[How it works](#how-it-works)).
+
+Re-pairing a light in the app changes its key. Delete `devices.json`, or set
+`DEVICES_REFRESH=always` once, and restart.
+
+### Without storing your password
+
+The password is only needed while there's no `devices.json`, and to pick up new
+lights or DIY scenes later. If you'd rather not keep it in the container's
+settings, fetch the keys once by hand. The email and password are prompted for and
+never stored:
+
+```bash
+docker run --rm -it -v /srv/enbrighten2mqtt:/data \
+  ghcr.io/ctrought/enbrighten2mqtt:latest login --creds /app/secrets/oem.json
 ```
 
-Host networking is required because LAN discovery uses UDP broadcast. The `/data`
-volume keeps the key cache and your scenes.
+With the [Podman quadlet](#podman-quadlet), use its named volume instead, as root
+for a rootful install:
+
+```bash
+podman run --rm -it -v enbrighten2mqtt-data:/data \
+  ghcr.io/ctrought/enbrighten2mqtt:latest login --creds /app/secrets/oem.json
+```
+
+That writes `devices.json` into the volume. Then run the bridge without
+`ENBRIGHTEN_EMAIL` and `ENBRIGHTEN_PASSWORD`. It uses the cached keys and never
+contacts the cloud. `--creds` points at the [app constants](#app-constants) baked
+into the image. From a source checkout the command is just `enbrighten2mqtt login`.
+
+Without a stored password, new lights aren't added automatically. The log names
+any unknown Tuya device it finds, and you run `login` again, then restart. DIY
+scenes are imported the same way, with
+`scenes import --creds /app/secrets/oem.json`.
+
+### Without the cloud
+
+To skip the cloud entirely, list your devices and their keys under `devices:` in
+`config.yaml` (see [`config.example.yaml`](config.example.yaml)). With that list
+the bridge never signs in, even for new devices found on the LAN. Keys obtained
+another way, such as with tinytuya's wizard, can go there too.
+
+## Install
+
+All options run the same image. Host networking is required, because LAN
+discovery uses UDP broadcast. The `/data` volume keeps `devices.json` (the key
+cache), `scenes.json` and an optional `config.yaml`.
+
+### Docker
+
+Use this for Home Assistant Container or Core, or any Docker host. Run the command
+in [Quick start](#quick-start), or use Compose with
+[`docker-compose.example.yml`](docker-compose.example.yml):
+
+```bash
+mkdir -p data
+cp docker-compose.example.yml docker-compose.yml   # set the account and broker
+docker compose up -d
+```
+
+Settings can also go in `data/config.yaml`. Copy
+[`config.example.yaml`](config.example.yaml) and `chmod 600` it, since it can hold
+the password.
+
+### Podman (quadlet)
+
+A systemd-managed container for Fedora, RHEL, Debian and other Podman hosts. This
+is how the project is deployed day to day.
+
+```bash
+sudo install -d -m 700 /etc/enbrighten2mqtt
+sudo install -m 600 quadlet/enbrighten2mqtt.env.example /etc/enbrighten2mqtt/enbrighten2mqtt.env
+sudoedit /etc/enbrighten2mqtt/enbrighten2mqtt.env     # account and broker
+sudo cp quadlet/enbrighten2mqtt.container /etc/containers/systemd/
+sudo systemctl daemon-reload
+sudo systemctl start enbrighten2mqtt
+journalctl -u enbrighten2mqtt -f                      # "fetched N device(s)"
+```
+
+Values in the env file are used literally, so don't quote them. See
+[`quadlet/enbrighten2mqtt.container`](quadlet/enbrighten2mqtt.container) for
+rootless use and automatic updates.
+
+To update by hand, run `sudo podman pull ghcr.io/ctrought/enbrighten2mqtt:latest`,
+then `sudo systemctl restart enbrighten2mqtt`.
 
 ### Home Assistant app (add-on)
 
@@ -148,8 +256,7 @@ take priority. The Home Assistant app has the same settings as options.
 | `DISCOVERY_INTERVAL` | `discovery_interval` | `discovery_interval` | Seconds between LAN rescans (default `300`). `0` turns them off |
 | `LOG_LEVEL` | `log_level` | `log_level` | `INFO`, `DEBUG` and so on |
 
-To skip the cloud entirely, list your devices and their keys in `config.yaml`. See
-[`config.example.yaml`](config.example.yaml).
+To skip the cloud entirely, see [Without the cloud](#without-the-cloud).
 
 ### App constants
 
@@ -218,9 +325,21 @@ Learned, imported and saved scenes are kept in `scenes.json`, next to
 
 ## MQTT topics
 
-Live state is published to `enbrighten2mqtt/<devId>/attributes` and is also shown
-on the light entity. It includes speed, mode, the bulb mask, the full colour list
-and the raw `dp106` value.
+Topics live under `enbrighten2mqtt/<devId>/` (`mqtt.base_topic`, env
+`MQTT_BASE_TOPIC`, is configurable). The Home Assistant entities use them through
+discovery, so you rarely need them directly:
+
+| Topic | Direction | Payload |
+|---|---|---|
+| `…/state` | published | JSON light state: `state`, `brightness`, `color` or `color_temp`, `effect` |
+| `…/attributes` | published | JSON: speed, mode, bulb mask, the full colour list, timer and the raw `dp106` value |
+| `…/color/<1-6>` | published | JSON state of one colour in the sequence |
+| `…/availability` | published | `online` / `offline`, with `enbrighten2mqtt/bridge/availability` for the bridge |
+| `…/set` | command | JSON light command, as Home Assistant sends it |
+| `…/set/advanced` | command | JSON for automations (below) |
+| `…/set/<option>` | command | Plain values for `speed`, `effect`, `scene`, `colors`, `timer`, `bulb/<n>`, `reverse` and the other helper entities |
+
+The attributes are also shown on the light entity.
 
 For automations, send JSON to `enbrighten2mqtt/<devId>/set/advanced`:
 
@@ -241,13 +360,18 @@ and troubleshooting.
 | Command | What it does |
 |---|---|
 | `enbrighten2mqtt serve` | Runs the MQTT bridge. This is what the container does |
-| `enbrighten2mqtt login` | Fetches device keys into `devices.json` |
+| `enbrighten2mqtt login` | Fetches device keys into `devices.json`. Prompts for the email and password and stores neither |
 | `enbrighten2mqtt list` | Shows cached devices |
 | `enbrighten2mqtt discover` | Finds lights on the LAN and shows their IPs |
 | `enbrighten2mqtt probe --ip <ip> --device-id <id> --local-key <key>` | Tests a connection to one light |
 | `enbrighten2mqtt scenes list` | Shows every scene and effect the bridge knows |
 | `enbrighten2mqtt scenes import` | Fetches DIY and edited scenes from the cloud |
 | `enbrighten2mqtt scenes capture` | Names scenes as you select them in the app |
+
+In a container, prefix them with `docker exec -it enbrighten2mqtt` (or
+`podman exec -it enbrighten2mqtt`). There, `login` and `scenes import` also need
+`--creds /app/secrets/oem.json`. Restart the bridge after either so it picks up the
+new keys or scenes.
 
 ## Supported devices
 
@@ -284,12 +408,17 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 
 | Problem | What to do |
 |---|---|
+| `auto-login failed and no cached devices to fall back on` | Check `ENBRIGHTEN_EMAIL` and `ENBRIGHTEN_PASSWORD`, and that the host can reach the internet, then restart |
+| `auto-login skipped: OEM creds file … not found` | The image has no [app constants](#app-constants). Use the published image, or add `secrets/oem.json` to your own build |
+| `no devices to serve` | Set the account, or provide `devices.json` or a `devices:` list. See [Device keys](#device-keys) |
+| `missing secrets/oem.json` from `login` in a container | Add `--creds /app/secrets/oem.json` |
+| `found Tuya device … on the LAN; if it's a new light, …` | No password is stored, so new lights aren't added automatically. Run [`login`](#without-storing-your-password), then restart. Other brands' Tuya devices also show this once a day |
 | Lights stop responding after re-pairing | Re-pairing changes the key. Run `enbrighten2mqtt login`, or set `DEVICES_REFRESH=always`, then restart |
 | No lights discovered | The bridge must be on the same broadcast domain and needs host networking. Across VLANs or subnets, set each light's IP in `config.yaml` |
 | A light with an IP set in `config.yaml` changed address | Pinned IPs are never replaced. The log warns when a rescan finds the light elsewhere. Update or remove its `ip` |
 | New or edited DIY scene is missing or out of date | Run `enbrighten2mqtt scenes import`, or set `DEVICES_REFRESH=always`, then restart |
 | Light connects intermittently | These lights serve one LAN session at a time. Make sure nothing else, such as a second bridge, is connected directly |
-| More detail needed | Set `LOG_LEVEL=DEBUG` |
+| More detail needed | Set `LOG_LEVEL=DEBUG`. Debug output can include raw LAN protocol traffic, so review it before sharing |
 
 ## Development
 
@@ -318,17 +447,23 @@ To release:
 | `enbrighten2mqtt/mqtt/bridge.py` | MQTT, Home Assistant discovery and automatic login |
 | `enbrighten2mqtt/profiles/` | Datapoint reference for each product |
 | `docs/adding-devices.md` | How to add support for a new device |
-| `ha-addon/` | Home Assistant app manifest |
+| `quadlet/`, `docker-compose.example.yml`, `ha-addon/` | Deployment examples and the Home Assistant app manifest |
 | `tests/` | Unit tests (`pytest`) |
 
 Protocol details are in [`PROTOCOL.md`](PROTOCOL.md).
 
 ## Security
 
-- Prefer environment variables or app options for your password. `config.yaml` is
-  gitignored, but it's still a plain text file.
-- `devices.json` holds your device keys, so keep it private. `secrets/`,
+- Prefer environment variables, an env file (mode 600) or app options for your
+  password. `config.yaml` is gitignored, but it's still a plain text file. The
+  password can be removed after the first fetch, or never stored at all (see
+  [Without storing your password](#without-storing-your-password)).
+- `devices.json` holds your device keys, so anyone who can read it can control
+  your lights. It's written with mode 600; keep it that way. `secrets/`,
   `devices.json`, `scenes.json`, `config.yaml` and `.passwd` are all gitignored.
+- The Tuya cloud is contacted only to sign in, read device keys and import DIY
+  scenes. Session tokens aren't saved, and keys and passwords aren't published to
+  MQTT.
 - The bridge connects to the broker without TLS. Use broker authentication, and treat
   your broker as able to control your lights.
 
