@@ -16,6 +16,7 @@ import argparse
 import getpass
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -168,7 +169,17 @@ def _ver(v):
         return None
 
 
-def main(argv=None):
+def _creds_default() -> str:
+    # The container sets OEM_CREDS to the baked-in app constants; the bridge
+    # (serve) already honours it, so the one-off commands must too.
+    return os.environ.get("OEM_CREDS") or "secrets/oem.json"
+
+
+def _devices_default() -> str:
+    return os.environ.get("DEVICES_FILE") or "devices.json"
+
+
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="enbrighten2mqtt")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -178,13 +189,13 @@ def main(argv=None):
     pe.set_defaults(func=cmd_extract_keys)
 
     pl = sub.add_parser("login")
-    pl.add_argument("--creds", default="secrets/oem.json")
+    pl.add_argument("--creds", default=_creds_default())
     pl.add_argument("--email")
-    pl.add_argument("--out", default="devices.json")
+    pl.add_argument("--out", default=_devices_default())
     pl.set_defaults(func=cmd_login)
 
     pls = sub.add_parser("list")
-    pls.add_argument("--devices", default="devices.json")
+    pls.add_argument("--devices", default=_devices_default())
     pls.set_defaults(func=cmd_list)
 
     pp = sub.add_parser("probe")
@@ -197,22 +208,22 @@ def main(argv=None):
     pc = sub.add_parser("capture")
     pc.add_argument("--device")
     pc.add_argument("--ip")
-    pc.add_argument("--devices", default="devices.json")
+    pc.add_argument("--devices", default=_devices_default())
     pc.add_argument("--out", default="captures")
     pc.set_defaults(func=cmd_capture)
 
     pd = sub.add_parser("discover")
-    pd.add_argument("--devices", default="devices.json")
+    pd.add_argument("--devices", default=_devices_default())
     pd.set_defaults(func=cmd_discover)
 
     psc = sub.add_parser("scenes").add_subparsers(dest="scenes_cmd", required=True)
     for name, func in (("list", cmd_scenes_list), ("import", cmd_scenes_import),
                        ("capture", cmd_scenes_capture)):
         q = psc.add_parser(name)
-        q.add_argument("--devices", default="devices.json")
+        q.add_argument("--devices", default=_devices_default())
         q.set_defaults(func=func)
         if name == "import":
-            q.add_argument("--creds", default="secrets/oem.json")
+            q.add_argument("--creds", default=_creds_default())
             q.add_argument("--email")
         if name == "capture":
             q.add_argument("--device")
@@ -221,7 +232,11 @@ def main(argv=None):
     ps.add_argument("--config", default="config.yaml")
     ps.set_defaults(func=cmd_serve)
 
-    args = p.parse_args(argv)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args.func(args)
