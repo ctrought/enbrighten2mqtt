@@ -328,3 +328,32 @@ def test_new_light_on_account_is_added(bridge, monkeypatch, tmp_path):
     assert set(bridge._not_ours) == {"plug"}
     bridge.rescan()     # the login isn't repeated within the hour
     assert added == ["devnew"]
+
+
+# -- reconnecting -------------------------------------------------------------
+
+def make_worker(ip=""):
+    d = DeviceConfig(dev_id="devabc", ip=ip, local_key="k", version=3.5)
+    return B.DeviceWorker(d, lambda *a: None, lambda *a: None)
+
+
+def test_worker_reconnects_to_last_ip_when_scan_misses(monkeypatch):
+    w = make_worker()
+    w._last_ip = "10.0.0.7"         # where it last answered, before an error
+    monkeypatch.setattr(B, "find_device_ip", lambda _id: (None, None))
+    assert w._ensure_ip()
+    assert w.ctrl.info.ip == "10.0.0.7"
+
+
+def test_worker_prefers_a_scanned_ip_over_the_last_one(monkeypatch):
+    w = make_worker()
+    w._last_ip = "10.0.0.7"
+    monkeypatch.setattr(B, "find_device_ip", lambda _id: ("10.0.0.8", 3.5))
+    assert w._ensure_ip()
+    assert w.ctrl.info.ip == "10.0.0.8"
+
+
+def test_worker_with_no_known_ip_waits_for_a_scan(monkeypatch):
+    w = make_worker()
+    monkeypatch.setattr(B, "find_device_ip", lambda _id: (None, None))
+    assert not w._ensure_ip()

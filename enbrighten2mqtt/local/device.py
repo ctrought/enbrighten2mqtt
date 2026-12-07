@@ -120,7 +120,10 @@ class LocalDevice:
             data = self._dev.receive()
         finally:
             self._dev.set_socketTimeout(_IO_TIMEOUT)
-        data = self._unwrap(data)
+        # An idle poll comes back as None; an error dict means the socket is
+        # gone, so raise and let the worker reconnect once rather than retry
+        # (and log) every poll while still reporting the light online.
+        data = self._checked(data)
         if data and "dps" in data and self.on_dps:
             self.on_dps(data["dps"])
         return data

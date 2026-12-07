@@ -40,7 +40,8 @@ def test_empty_reply_keeps_the_session(call):
     assert dev.connected
 
 
-@pytest.mark.parametrize("call", [lambda d: d.status(), lambda d: d.set_dp(20, True)])
+@pytest.mark.parametrize("call", [
+    lambda d: d.status(), lambda d: d.set_dp(20, True), lambda d: d.receive()])
 def test_real_failure_raises_and_drops_the_session(call):
     dev = make_dev(TIMEOUT)
     with pytest.raises(DeviceError):
@@ -48,10 +49,10 @@ def test_real_failure_raises_and_drops_the_session(call):
     assert not dev.connected
 
 
-def test_receive_failure_drops_the_session_without_raising():
-    dev = make_dev(TIMEOUT)
-    dev.receive()
-    assert not dev.connected
+def test_idle_receive_is_not_an_error():
+    dev = make_dev(None)
+    assert dev.receive() is None
+    assert dev.connected
 
 
 def test_receive_delivers_pushed_dps():

@@ -154,6 +154,10 @@ class DeviceWorker(threading.Thread):
         # An IP pinned in config is kept across failures; a discovered one is
         # dropped on failure so we re-discover (device IPs can change on DHCP).
         self._ip_from_config = bool(dcfg.ip)
+        # The last address the device answered at, tried again when it isn't
+        # seen in a LAN scan: some lights go quiet on UDP broadcast for hours
+        # while still answering on TCP.
+        self._last_ip = dcfg.ip
         self.online = False
         self.preset_name = ""
 
@@ -190,6 +194,11 @@ class DeviceWorker(threading.Thread):
         if self.ctrl.info.ip:
             return True
         ip, ver = find_device_ip(self.dcfg.dev_id)
+        if not ip and self._last_ip:
+            log.info("device %s not seen in a LAN scan; trying its last "
+                     "address %s", self.dcfg.dev_id[:8], self._last_ip)
+            self.ctrl.info.ip = self._last_ip
+            return True
         if not ip:
             log.warning("device %s not found on LAN (UDP broadcast); is the "
                         "bridge on the same network?", self.dcfg.dev_id[:8])
@@ -216,6 +225,7 @@ class DeviceWorker(threading.Thread):
                     backoff = min(backoff * 2, 60)
                     continue
                 self.ctrl.connect()
+                self._last_ip = self.ctrl.info.ip
                 self._set_online(True)
                 backoff = 1.0
                 self._state_changed(self.ctrl.state)
