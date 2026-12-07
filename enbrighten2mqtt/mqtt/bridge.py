@@ -141,7 +141,8 @@ class DeviceWorker(threading.Thread):
     """Owns one device's LAN connection and command queue."""
 
     def __init__(self, dcfg: DeviceConfig, publish_state, publish_online,
-                 scenes: SceneStore | None = None):
+                 scenes: SceneStore | None = None, *, last_ip: str = "",
+                 on_address=None):
         super().__init__(daemon=True, name=f"dev-{dcfg.dev_id[:8]}")
         self.dcfg = dcfg
         self.publish_state = publish_state
@@ -156,8 +157,9 @@ class DeviceWorker(threading.Thread):
         self._ip_from_config = bool(dcfg.ip)
         # The last address the device answered at, tried again when it isn't
         # seen in a LAN scan: some lights go quiet on UDP broadcast for hours
-        # while still answering on TCP.
-        self._last_ip = dcfg.ip
+        # while still answering on TCP. Kept across restarts via on_address.
+        self._last_ip = dcfg.ip or last_ip
+        self.on_address = on_address    # callback(dev_id, ip) on a new address
         self.online = False
         self.preset_name = ""
 
@@ -225,6 +227,8 @@ class DeviceWorker(threading.Thread):
                     backoff = min(backoff * 2, 60)
                     continue
                 self.ctrl.connect()
+                if self.ctrl.info.ip != self._last_ip and self.on_address:
+                    self.on_address(self.dcfg.dev_id, self.ctrl.info.ip)
                 self._last_ip = self.ctrl.info.ip
                 self._set_online(True)
                 backoff = 1.0
@@ -277,6 +281,10 @@ class Bridge:
         self._not_ours_path = Path(cfg.enbrighten.devices_file).with_name(
             "not_on_account.json")
         self._not_ours: dict[str, float] = self._load_not_ours()
+        self._addr_path = Path(cfg.enbrighten.devices_file).with_name(
+            "last_addresses.json")
+        self._addr_lock = threading.Lock()
+        self._addrs: dict[str, str] = self._load_addresses()
 
     # -- topics -------------------------------------------------------------
 
@@ -594,7 +602,9 @@ class Bridge:
     # -- run ----------------------------------------------------------------
 
     def _start_worker(self, d: DeviceConfig) -> DeviceWorker:
-        w = DeviceWorker(d, self._publish_state, self._publish_online, self.scenes)
+        w = DeviceWorker(d, self._publish_state, self._publish_online, self.scenes,
+                         last_ip=self._addrs.get(d.dev_id, ""),
+                         on_address=self._save_address)
         self.workers[d.dev_id] = w
         w.start()
         return w
@@ -671,6 +681,22 @@ class Bridge:
                     json.loads(self._not_ours_path.read_text()).items()}
         except (OSError, ValueError, AttributeError):
             return {}
+
+    def _load_addresses(self) -> dict[str, str]:
+        try:
+            return {str(k): str(v) for k, v in
+                    json.loads(self._addr_path.read_text()).items() if v}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _save_address(self, dev_id: str, ip: str):
+        """Remember where a light answered, so a restart can reach it at once."""
+        with self._addr_lock:
+            self._addrs[dev_id] = ip
+            try:
+                self._addr_path.write_text(json.dumps(self._addrs, indent=2))
+            except OSError as e:
+                log.debug("couldn't save %s: %s", self._addr_path, e)
 
     def _mark_not_ours(self, ids):
         now = time.time()

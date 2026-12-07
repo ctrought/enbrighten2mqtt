@@ -357,3 +357,17 @@ def test_worker_with_no_known_ip_waits_for_a_scan(monkeypatch):
     w = make_worker()
     monkeypatch.setattr(B, "find_device_ip", lambda _id: (None, None))
     assert not w._ensure_ip()
+
+
+def test_last_address_survives_a_restart(tmp_path, monkeypatch):
+    cfg = Config(mqtt=MqttConfig(base_topic="home/lights"))
+    cfg.enbrighten.devices_file = str(tmp_path / "devices.json")
+    B.Bridge(cfg)._save_address("devabc", "10.0.0.7")
+
+    d = DeviceConfig(dev_id="devabc", ip="", local_key="k", version=3.5)
+    b = B.Bridge(cfg)
+    monkeypatch.setattr(B.DeviceWorker, "start", lambda self: None)
+    w = b._start_worker(d)
+    monkeypatch.setattr(B, "find_device_ip", lambda _id: (None, None))
+    assert w._ensure_ip()
+    assert w.ctrl.info.ip == "10.0.0.7"
