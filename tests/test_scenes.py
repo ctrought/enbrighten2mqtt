@@ -79,6 +79,38 @@ def test_import_replaces_previous_import_only():
     assert "Deck" in names and "Patio" not in names and "scene_2a" in names
 
 
+def test_import_names_a_learned_scene():
+    store = SceneStore()
+    assert store.scene_for("130501f403e8") == "scene_13"
+    assert store.unnamed("scene_13")
+    store.import_scenes([_record(name="Christmas Custom 1", mode=19)])
+    assert "scene_13" not in store.scene_names()
+    assert store.scene_for("130501f403e8") == "Christmas Custom 1"
+    assert not store.unnamed("Christmas Custom 1")
+
+
+def test_learned_duplicate_of_imported_scene_is_dropped_on_load(tmp_path):
+    # As older versions left it: learned while editing, then imported by name.
+    p = tmp_path / "scenes.json"
+    p.write_text(json.dumps({
+        "scenes": {"scene_12": "120001f403e80#00ff0000",
+                   "Christmas Custom 2": "120501a403e82#ff000000#00ff0000",
+                   "scene_2a": "2a07012c03e8"},
+        "imported": ["Christmas Custom 2"]}))
+    store = SceneStore(str(p))
+    assert "scene_12" not in store.scene_names()
+    assert store.scene_for("120001f403e80#00ff0000") == "Christmas Custom 2"
+    assert store.unnamed("scene_2a")
+
+
+def test_renamed_or_builtin_scene_is_not_unnamed():
+    store = SceneStore()
+    store.scene_for("2a07012c03e8")
+    store.rename("scene_2a", "Porch party")
+    assert not store.unnamed("Porch party")
+    assert not store.unnamed("rainbow")
+
+
 def test_edited_builtin_keeps_its_name():
     store = SceneStore()
     assert store.import_scenes([_record(name="Customize", mode=3)]) == ["rainbow"]

@@ -129,9 +129,16 @@ and uses the cache. With no cache it exits with
 retries, so fix a wrong email or password rather than leaving it to retry.
 
 With the account set, `refresh` not `never` and no `devices:` list in
-`config.yaml`, a LAN rescan that finds an unknown Tuya device also signs in, at
-most once an hour, to check whether it's a new light on your account (see
-[How it works](#how-it-works)).
+`config.yaml`, the bridge also signs in while it runs:
+
+- **When a LAN rescan finds an unknown Tuya device,** at most once an hour, to
+  check whether it's a new light on your account (see
+  [How it works](#how-it-works)).
+- **When a light shows a scene it knows only by number,** such as a new DIY
+  scene, to look up the scene's name. It tries a minute after the scene first
+  appears, then 5 minutes, 15 minutes and an hour later while it's still unnamed:
+  at most 4 sign-ins for each scene each time the bridge starts (see
+  [Scenes](#scenes)).
 
 Re-pairing a light in the app changes its key. Delete `devices.json`, or set
 `DEVICES_REFRESH=always` once, and restart.
@@ -311,13 +318,20 @@ The lights can't list their scenes, so the bridge gets them from four places:
 | Source | Where it comes from | Keeping it up to date |
 |---|---|---|
 | **Built-in** | The 58 presets from the app's Celebration, Every Day and Game Day tabs | Included with the bridge |
-| **DIY and edited** | The app's cloud storage, read when the bridge logs in | Run an [import](#command-line), then restart |
-| **Learned** | Any unknown scene the light reports, saved with a name like `scene_2a` | Automatic. [Rename it](#mqtt-topics) if you like |
+| **DIY and edited** | The app's cloud storage, read when the bridge logs in | New DIY scenes are looked up automatically (see below). For edits, run an [import](#command-line), then restart |
+| **Learned** | Any unknown scene the light reports, saved with a name like `scene_2a` | Automatic. Takes the app's name once the bridge finds it, or [rename it](#mqtt-topics) yourself |
 | **Saved presets** | Saved from Home Assistant with Save preset | Stored on the bridge only, so they don't appear in the app |
 
-Imported scenes are recalled locally, so only the import uses the cloud. A DIY
-scene selected in the app still appears as a learned scene without an import, but
-it won't have its name.
+Imported scenes are recalled locally, so only the import uses the cloud.
+
+When a light shows a scene the bridge knows only by number, such as a DIY scene
+you've just made in the app, it appears as `scene_13` and the bridge looks up its
+name in the app. The app saves a DIY scene only when you finish editing it, so the
+first lookup waits a minute. Further lookups follow 5 minutes, 15 minutes and an
+hour later while the scene stays unnamed. Each lookup signs in to the cloud, so
+it happens only when the bridge may sign in by itself (see
+[Device keys](#device-keys)). A scene you've renamed yourself isn't looked up. Once the app's name is imported it replaces the
+`scene_13` entry, and automations that used `scene_13` need the new name.
 
 Learned, imported and saved scenes are kept in `scenes.json`, next to
 `devices.json`.
@@ -414,7 +428,8 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 | Lights stop responding after re-pairing | Re-pairing changes the key. Run `enbrighten2mqtt login`, or set `DEVICES_REFRESH=always`, then restart |
 | No lights discovered | The bridge must be on the same broadcast domain and needs host networking. Across VLANs or subnets, set each light's IP in `config.yaml` |
 | A light with an IP set in `config.yaml` changed address | Pinned IPs are never replaced. The log warns when a rescan finds the light elsewhere. Update or remove its `ip` |
-| New or edited DIY scene is missing or out of date | Run `enbrighten2mqtt scenes import`, or set `DEVICES_REFRESH=always`, then restart |
+| New DIY scene shows as `scene_13` or similar | With the account set, the bridge looks up its name over the next hour (see [Scenes](#scenes)). Without it, run `enbrighten2mqtt scenes import`, then restart |
+| Edited DIY scene is out of date | Run `enbrighten2mqtt scenes import`, or set `DEVICES_REFRESH=always`, then restart |
 | Light connects intermittently | These lights serve one LAN session at a time. Make sure nothing else, such as a second bridge, is connected directly |
 | More detail needed | Set `LOG_LEVEL=DEBUG`. Debug output can include raw LAN protocol traffic, so review it before sharing |
 

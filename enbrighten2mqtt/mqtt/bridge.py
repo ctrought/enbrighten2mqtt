@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import queue
 import signal
 import threading
@@ -59,6 +60,11 @@ MAX_COLORS = 6
 # how long one found not to be on the account is left alone.
 CLOUD_RECHECK = 3600
 NOT_OURS_TTL = 24 * 3600
+
+# Waits before each lookup of a scene the light shows by id only, such as a new
+# DIY scene. The app saves one to the cloud only when you finish editing it, so
+# the first lookup waits a minute and later ones back off.
+SCENE_LOOKUPS = (60, 300, 900, 3600)
 
 
 def format_colors(colors: list[Color]) -> str:
@@ -279,6 +285,10 @@ class Bridge:
         self.client.will_set(f"{base}/bridge/availability", "offline", retain=True)
         self._stopping = threading.Event()
         self._last_cloud_check = 0.0
+        self._lookup_lock = threading.Lock()
+        self._looking_up = False
+        # Unnamed scene -> (lookups done, when the next one is due).
+        self._scene_lookups: dict[str, tuple[int, float]] = {}
         self._not_ours_path = Path(cfg.enbrighten.devices_file).with_name(
             "not_on_account.json")
         self._not_ours: dict[str, float] = self._load_not_ours()
@@ -442,6 +452,8 @@ class Bridge:
         first = (ls.colors or [Color(w=255)])[0]
         look = self.scenes.look_matching(state.raw)
         scene = look or (ls.scene if ls.mode == "scene" else None)
+        if scene and not look and self.scenes.unnamed(scene):
+            self._name_scene(scene)
         effect = self.scenes.effect_name(ls.scene_b1) if ls.mode == "scene" else ls.effect
         payload = {
             "state": "ON" if state.power else "OFF",
@@ -647,6 +659,37 @@ class Bridge:
         if unknown:
             self._check_account(unknown)
 
+    def _name_scene(self, name: str):
+        """The light shows a scene known only by id: look its name up in the app.
+
+        Like the check for new lights, never with a `devices:` list in config.
+        """
+        if not (self.auto_add and self._can_login()):
+            return
+        now = time.time()
+        with self._lookup_lock:
+            done, due = self._scene_lookups.setdefault(
+                name, (0, now + SCENE_LOOKUPS[0]))
+            if self._looking_up or now < due:
+                return
+            done += 1
+            self._scene_lookups[name] = (done, now + SCENE_LOOKUPS[done]
+                                         if done < len(SCENE_LOOKUPS) else math.inf)
+            self._looking_up = True
+        threading.Thread(target=self._lookup_scene_names, daemon=True,
+                         name="scene-names").start()
+
+    def _lookup_scene_names(self):
+        try:
+            log.info("looking up new scene names in the Enbrighten app")
+            names = refresh_custom_scenes(self.cfg, self.scenes)
+            log.info("imported %d DIY/edited scene(s) from the app", len(names))
+        except Exception as e:  # noqa: BLE001
+            log.warning("couldn't look up scene names in the app: %s", e)
+        finally:
+            with self._lookup_lock:
+                self._looking_up = False
+
     def _can_login(self) -> bool:
         eb = self.cfg.enbrighten
         return bool(eb.email and eb.password and eb.refresh != "never"
@@ -755,6 +798,21 @@ def scenes_path(devices_file: str) -> str:
     return str(Path(devices_file).with_name("scenes.json"))
 
 
+def _cloud_login(cfg: Config):
+    from ..cloud.tuya_oem import TuyaOemApi
+    eb = cfg.enbrighten
+    api = TuyaOemApi(json.loads(Path(eb.oem_creds).read_text()))
+    api.login(eb.email, eb.password)
+    return api
+
+
+def refresh_custom_scenes(cfg: Config, store: SceneStore) -> list[str]:
+    """Log in and import the app's DIY scenes, leaving devices.json alone."""
+    api = _cloud_login(cfg)
+    return import_custom_scenes(api, api.devices(),
+                                scenes_path(cfg.enbrighten.devices_file), store)
+
+
 def import_custom_scenes(api, devices, path: str,
                          store: SceneStore | None = None) -> list[str]:
     """Bring the app's DIY scenes (kept in its cloud storage) into the store."""
@@ -766,12 +824,10 @@ def import_custom_scenes(api, devices, path: str,
 
 
 def _login_and_cache(cfg: Config, store: SceneStore | None = None) -> None:
-    from ..cloud.tuya_oem import TuyaOemApi, save_devices
+    from ..cloud.tuya_oem import save_devices
     eb = cfg.enbrighten
     log.info("logging in to Enbrighten to fetch device keys...")
-    creds = json.loads(Path(eb.oem_creds).read_text())
-    api = TuyaOemApi(creds)
-    api.login(eb.email, eb.password)
+    api = _cloud_login(cfg)
     devices = api.devices()
     save_devices(devices, eb.devices_file)
     log.info("fetched %d device(s) -> %s", len(devices), eb.devices_file)

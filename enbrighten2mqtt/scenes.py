@@ -4,8 +4,9 @@ The device has no datapoint listing its scenes, so the only way to find one is
 to see it: any scene or effect id the device reports that isn't in the codec
 tables is learned here and offered to Home Assistant from then on. DIY scenes
 and edited presets live in the app's cloud storage, and can be imported from
-there. Saved looks are the user's own snapshots (dp106 + per-bulb mask).
-Everything persists to one JSON file.
+there; an imported name replaces the learned one for the same scene id. Saved
+looks are the user's own snapshots (dp106 + per-bulb mask). Everything persists
+to one JSON file.
 """
 
 from __future__ import annotations
@@ -48,6 +49,9 @@ class SceneStore:
         self._looks = raw.get("looks", {})
         self._masks = raw.get("masks", {})
         self._imported = raw.get("imported", [])
+        # Older versions kept a learned name beside the imported one for an id.
+        self._drop_learned({_scene_id(self._scenes[n]): n
+                            for n in self._imported if n in self._scenes})
 
     def _changed(self) -> None:
         if self.path:
@@ -83,6 +87,13 @@ class SceneStore:
         with self._lock:
             return self._masks.get(name)
 
+    def unnamed(self, name: str) -> bool:
+        """True for a learned scene still called by its id, like `scene_13`."""
+        with self._lock:
+            payload = self._scenes.get(name)
+            return (payload is not None and name not in self._imported
+                    and name == _learned_name(_scene_id(payload)))
+
     def effect_id(self, name: str) -> int | None:
         with self._lock:
             return codec.EFFECTS.get(name, self._effects.get(name))
@@ -110,13 +121,13 @@ class SceneStore:
 
     def scene_for(self, raw: str) -> str:
         """Name for a scene-mode dp106, learning it if the id is new."""
-        scene_id = int(raw[0:2], 16)
+        scene_id = _scene_id(raw)
         with self._lock:
             for table in (self._scenes, codec.SCENE_PAYLOADS):
                 for name, payload in table.items():
-                    if int(payload[0:2], 16) == scene_id:
+                    if _scene_id(payload) == scene_id:
                         return name
-            name = f"scene_{scene_id:02x}"
+            name = _learned_name(scene_id)
             self._scenes[name] = raw
             log.info("learned new scene %s (%s)", name, raw)
             self._changed()
@@ -141,12 +152,14 @@ class SceneStore:
         """Replace previously imported scenes with these app `mode` records.
 
         An edited built-in keeps its built-in name, so it just recalls as edited.
+        A scene learned from the light gives way to the app's name for its id.
         """
         with self._lock:
             for name in self._imported:
                 self._scenes.pop(name, None)
                 self._masks.pop(name, None)
             self._imported = []
+            self._drop_learned({rec["mode"]: _imported_name(rec) for rec in scenes})
             for rec in scenes:
                 name = _imported_name(rec)
                 self._scenes[name] = _encode_record(rec)
@@ -155,6 +168,15 @@ class SceneStore:
                 self._imported.append(name)
             self._changed()
             return list(self._imported)
+
+    def _drop_learned(self, app_names: dict[int, str]) -> None:
+        """Forget learned scenes for ids the app has names for ({id: name})."""
+        for name, payload in list(self._scenes.items()):
+            scene_id = _scene_id(payload)
+            if name not in self._imported and scene_id in app_names:
+                del self._scenes[name]
+                self._masks.pop(name, None)
+                log.info("scene %s is %r in the app", name, app_names[scene_id])
 
     def save_look(self, name: str, dp106: str, mask: str) -> None:
         if not name or name in codec.SCENE_PAYLOADS or name in self._scenes:
@@ -189,10 +211,18 @@ class SceneStore:
             raise ValueError(f"not a learned scene, effect or look: {name!r}")
 
 
+def _scene_id(dp106: str) -> int:
+    return int(dp106[0:2], 16)
+
+
+def _learned_name(scene_id: int) -> str:
+    return f"scene_{scene_id:02x}"
+
+
 def _imported_name(rec: dict) -> str:
     builtin = next((n for n, p in codec.SCENE_PAYLOADS.items()
-                    if int(p[0:2], 16) == rec["mode"]), None)
-    return builtin or str(rec.get("name") or f"scene_{rec['mode']:02x}")
+                    if _scene_id(p) == rec["mode"]), None)
+    return builtin or str(rec.get("name") or _learned_name(rec["mode"]))
 
 
 def _encode_record(rec: dict) -> str:

@@ -340,13 +340,80 @@ def test_new_light_on_account_is_added(bridge, monkeypatch, tmp_path):
     assert added == ["devnew"]
 
 
-# -- stopping -----------------------------------------------------------------
+# -- scene names --------------------------------------------------------------
 
 def _join(name):
     for t in threading.enumerate():
         if t.name == name:
             t.join(2)
 
+
+@pytest.fixture
+def lookups(bridge, monkeypatch, tmp_path):
+    """Account set, the clock under test control, and lookups recorded."""
+    eb = bridge.cfg.enbrighten
+    eb.email, eb.password = "a@b.com", "pw"
+    eb.oem_creds = str(tmp_path / "oem.json")
+    Path(eb.oem_creds).write_text("{}")
+    clock, done, app = [1000.0], [], []
+    monkeypatch.setattr(B.time, "time", lambda: clock[0])
+
+    def fake_refresh(cfg, store):
+        done.append(clock[0])
+        return store.import_scenes(app)
+    monkeypatch.setattr(B, "refresh_custom_scenes", fake_refresh)
+    return clock, done, app
+
+
+def _show(bridge, raw):
+    st = DeviceState()
+    st.raw = raw
+    st.light.mode, st.light.scene = "scene", bridge.scenes.scene_for(raw)
+    bridge._publish_state(DEV, st)
+    _join("scene-names")
+
+
+def test_unnamed_scene_gets_its_app_name(bridge, lookups):
+    clock, done, app = lookups
+    _show(bridge, "130501f403e8")
+    assert done == []                   # the app may not have saved it yet
+    app.append({"name": "Christmas Custom 1", "mode": 19, "effect": 5})
+    clock[0] += 61
+    _show(bridge, "130501f403e8")
+    assert done == [1061]
+    conf = json.loads(bridge.client.published[
+        "homeassistant/select/enbrighten_devabc_scene/config"])
+    assert "Christmas Custom 1" in conf["options"] and "scene_13" not in conf["options"]
+    clock[0] += 4000
+    _show(bridge, "130501f403e8")       # named now, so not looked up again
+    assert len(done) == 1
+
+
+def test_scene_lookups_back_off_then_stop(bridge, lookups):
+    clock, done, _ = lookups
+    for t in range(1000, 1000 + 6 * 3600, 30):    # shown every 30 s for 6 h
+        clock[0] = t
+        _show(bridge, "2a07012c03e8")
+    assert [t - 1000 for t in done] == [60, 360, 1260, 4860]
+
+
+def test_no_scene_lookup_without_account(bridge, monkeypatch):
+    monkeypatch.setattr(B, "refresh_custom_scenes", lambda *a: pytest.fail("login"))
+    monkeypatch.setattr(B.time, "time", lambda: 10_000.0)
+    bridge._scene_lookups["scene_2a"] = (0, 0.0)
+    _show(bridge, "2a07012c03e8")
+
+
+def test_no_scene_lookup_with_devices_listed_in_config(bridge, lookups):
+    clock, done, _ = lookups
+    bridge.auto_add = False             # a `devices:` list means no cloud at all
+    for t in (1000, 1061, 2000):
+        clock[0] = t
+        _show(bridge, "2a07012c03e8")
+    assert done == []
+
+
+# -- stopping -----------------------------------------------------------------
 
 def test_stop_says_offline_then_disconnects(bridge):
     bridge.stop()
