@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -20,6 +22,37 @@ from pathlib import Path
 import requests
 
 from .signing import sign_request
+
+# What the account's sign-in alerts call this client. The app sends the phone's
+# model here; the field isn't signed.
+PLATFORM = "Home Assistant"
+
+
+def new_device_id() -> str:
+    """A client id shaped like the app's: 40 hex digits."""
+    return uuid.uuid4().hex + uuid.uuid4().hex[:8]
+
+
+def stable_device_id(devices_file: str) -> str:
+    """The client id this install signs in as, kept beside devices.json.
+
+    Tuya alerts the account owner when a device it hasn't seen before signs in,
+    so a fresh id on every sign-in made each one look new.
+    """
+    p = Path(devices_file).with_name("cloud_device_id")
+    try:
+        saved = p.read_text().strip()
+        if re.fullmatch(r"[0-9a-f]{40}", saved):
+            return saved
+    except OSError:
+        pass
+    dev_id = new_device_id()
+    try:
+        p.write_text(dev_id + "\n")
+        os.chmod(p, 0o600)
+    except OSError:
+        pass    # still signs in, just as a new device each time
+    return dev_id
 
 
 @dataclass
@@ -62,7 +95,8 @@ def _rsa_encrypt(plain: str, public_key: str, exponent: str) -> str:
 
 
 class TuyaOemApi:
-    def __init__(self, creds: dict, *, session: requests.Session | None = None):
+    def __init__(self, creds: dict, *, session: requests.Session | None = None,
+                 device_id: str | None = None):
         self.host = creds.get("api_region_host", "a1-us.iotbing.com")
         self.client_id = creds["client_id"]
         self.hmac_key = creds["hmac_key"]            # package_cert_bmp_secret (see signing.py)
@@ -71,7 +105,7 @@ class TuyaOemApi:
         self.ch_key = creds.get("ch_key", "")   # channel key seen in app traffic
         self.s = session or requests.Session()
         self.s.headers["User-Agent"] = "TY-UA=APP/Android/1.2.6/SDK/6.11.0"
-        self.device_id = uuid.uuid4().hex + uuid.uuid4().hex[:8]  # 40 hex
+        self.device_id = device_id or new_device_id()
         self.sid: str | None = None
 
     # -- low level ----------------------------------------------------------
@@ -96,6 +130,7 @@ class TuyaOemApi:
             "deviceCoreVersion": "6.11.0",
             "appRnVersion": "5.99",
             "osSystem": "14",
+            "platform": PLATFORM,
             "nd": "1",
         }
         if data is not None:
@@ -250,7 +285,6 @@ class TuyaOemApi:
 
 
 def save_devices(devices: list[Device], path: str = "devices.json") -> None:
-    import os
     p = Path(path)
     p.write_text(json.dumps([d.to_json() for d in devices], indent=2))
     os.chmod(p, 0o600)

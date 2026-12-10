@@ -333,6 +333,8 @@ def test_new_light_on_account_is_added(bridge, monkeypatch, tmp_path):
     added = []
     monkeypatch.setattr(bridge, "add_device", lambda d: added.append(d.dev_id)
                         or bridge.workers.__setitem__(d.dev_id, FakeWorker()))
+    bridge.rescan()     # may be mid-pairing: wait for a second sighting
+    assert added == []
     bridge.rescan()
     assert added == ["devnew"]
     assert set(bridge._not_ours) == {"plug"}

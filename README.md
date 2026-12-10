@@ -82,11 +82,11 @@ you add or re-pair a light, or to pick up new DIY scenes.
 
 The bridge finds each light's IP on the LAN rather than storing it, and rescans
 every 5 minutes. A light that gets a new IP from DHCP reconnects at the new
-address. When a rescan finds a Tuya device it doesn't know, the bridge logs in
-once to check whether it's a new light on your account, and adds it without a
-restart. Devices that turn out not to be on your account, such as other brands'
-Tuya plugs, aren't checked again for a day. They're listed in
-`not_on_account.json`.
+address. When two rescans in a row find a Tuya device it doesn't know, the bridge
+logs in once to check whether it's a new light on your account, and adds it
+without a restart. Devices that turn out not to be on your account, such as other
+brands' Tuya plugs, aren't checked again for 30 days. They're listed in
+`not_on_account.json`; delete it and restart to check them sooner.
 
 The phone app keeps working, because the bridge uses the keys the cloud already
 issued.
@@ -131,14 +131,19 @@ retries, so fix a wrong email or password rather than leaving it to retry.
 With the account set, `refresh` not `never` and no `devices:` list in
 `config.yaml`, the bridge also signs in while it runs:
 
-- **When a LAN rescan finds an unknown Tuya device,** at most once an hour, to
-  check whether it's a new light on your account (see
-  [How it works](#how-it-works)).
+- **When two LAN rescans in a row find an unknown Tuya device,** at most once
+  an hour, to check whether it's a new light on your account. A device that
+  isn't on it is left alone for 30 days (see [How it works](#how-it-works)).
 - **When a light shows a scene it knows only by number,** such as a new DIY
   scene, to look up the scene's name. It tries a minute after the scene first
   appears, then 5 minutes, 15 minutes and an hour later while it's still unnamed:
   at most 4 sign-ins for each scene each time the bridge starts (see
   [Scenes](#scenes)).
+
+The Enbrighten app can alert you when your account signs in on a new device. The
+bridge signs in as **Home Assistant**, with the same device ID every time, so
+that only its first sign-in appears as new. The ID is kept in `cloud_device_id`,
+next to `devices.json`, and the `login` and `scenes import` commands use it too.
 
 Re-pairing a light in the app changes its key. Delete `devices.json`, or set
 `DEVICES_REFRESH=always` once, and restart.
@@ -183,7 +188,7 @@ another way, such as with tinytuya's wizard, can go there too.
 
 All options run the same image. Host networking is required, because LAN
 discovery uses UDP broadcast. The `/data` volume keeps `devices.json` (the key
-cache), `scenes.json` and an optional `config.yaml`.
+cache), `scenes.json`, `cloud_device_id` and an optional `config.yaml`.
 
 ### Docker
 
@@ -424,7 +429,7 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 | `auto-login skipped: OEM creds file … not found` | The image has no [app constants](#app-constants). Use the published image, or add `secrets/oem.json` to your own build |
 | `no devices to serve` | Set the account, or provide `devices.json` or a `devices:` list. See [Device keys](#device-keys) |
 | `missing secrets/oem.json` from `login` in a container | The image is older than 0.2.1. Pull the latest, or add `--creds /app/secrets/oem.json` |
-| `found Tuya device … on the LAN; if it's a new light, …` | No password is stored, so new lights aren't added automatically. Run [`login`](#without-storing-your-password), then restart. Other brands' Tuya devices also show this once a day |
+| `found Tuya device … on the LAN; if it's a new light, …` | No password is stored, so new lights aren't added automatically. Run [`login`](#without-storing-your-password), then restart. Other brands' Tuya devices also show this once every 30 days |
 | Lights stop responding after re-pairing | Re-pairing changes the key. Run `enbrighten2mqtt login`, or set `DEVICES_REFRESH=always`, then restart |
 | No lights discovered | The bridge must be on the same broadcast domain and needs host networking. Across VLANs or subnets, set each light's IP in `config.yaml` |
 | A light with an IP set in `config.yaml` changed address | Pinned IPs are never replaced. The log warns when a rescan finds the light elsewhere. Update or remove its `ip` |

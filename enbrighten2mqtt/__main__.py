@@ -36,11 +36,11 @@ def cmd_extract_keys(args):
 
 
 def cmd_login(args):
-    from .cloud.tuya_oem import TuyaOemApi, save_devices
+    from .cloud.tuya_oem import TuyaOemApi, save_devices, stable_device_id
     creds = _load_json(args.creds)
     email = args.email or input("Enbrighten account email: ")
     password = getpass.getpass("Enbrighten password: ")
-    api = TuyaOemApi(creds)
+    api = TuyaOemApi(creds, device_id=stable_device_id(args.out))
     api.login(email, password)
     devices = api.devices()
     save_devices(devices, args.out)
@@ -120,9 +120,10 @@ def cmd_scenes_list(args):
 
 
 def cmd_scenes_import(args):
-    from .cloud.tuya_oem import TuyaOemApi
+    from .cloud.tuya_oem import TuyaOemApi, stable_device_id
     from .mqtt.bridge import import_custom_scenes, scenes_path
-    api = TuyaOemApi(_load_json(args.creds))
+    api = TuyaOemApi(_load_json(args.creds),
+                     device_id=stable_device_id(args.devices))
     api.login(args.email or input("Enbrighten account email: "),
               getpass.getpass("Enbrighten password: "))
     names = import_custom_scenes(api, api.devices(), scenes_path(args.devices))

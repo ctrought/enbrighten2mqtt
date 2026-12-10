@@ -59,7 +59,7 @@ MAX_COLORS = 6
 # How often unknown Tuya devices on the LAN may prompt an account login, and
 # how long one found not to be on the account is left alone.
 CLOUD_RECHECK = 3600
-NOT_OURS_TTL = 24 * 3600
+NOT_OURS_TTL = 30 * 24 * 3600
 
 # Waits before each lookup of a scene the light shows by id only, such as a new
 # DIY scene. The app saves one to the cloud only when you finish editing it, so
@@ -285,6 +285,7 @@ class Bridge:
         self.client.will_set(f"{base}/bridge/availability", "offline", retain=True)
         self._stopping = threading.Event()
         self._last_cloud_check = 0.0
+        self._unknown_seen: set[str] = set()    # by the last rescan
         self._lookup_lock = threading.Lock()
         self._looking_up = False
         # Unnamed scene -> (lookups done, when the next one is due).
@@ -656,8 +657,12 @@ class Bridge:
         now = time.time()
         unknown = {i for i in seen if i not in self.workers
                    and now - self._not_ours.get(i, 0) > NOT_OURS_TTL}
-        if unknown:
-            self._check_account(unknown)
+        # A light being paired can answer on the LAN moments before the
+        # account lists it, and one found not to be ours isn't checked again
+        # for a month, so check only devices two scans in a row have seen.
+        steady, self._unknown_seen = unknown & self._unknown_seen, unknown
+        if steady:
+            self._check_account(steady)
 
     def _name_scene(self, name: str):
         """The light shows a scene known only by id: look its name up in the app.
@@ -799,9 +804,10 @@ def scenes_path(devices_file: str) -> str:
 
 
 def _cloud_login(cfg: Config):
-    from ..cloud.tuya_oem import TuyaOemApi
+    from ..cloud.tuya_oem import TuyaOemApi, stable_device_id
     eb = cfg.enbrighten
-    api = TuyaOemApi(json.loads(Path(eb.oem_creds).read_text()))
+    api = TuyaOemApi(json.loads(Path(eb.oem_creds).read_text()),
+                     device_id=stable_device_id(eb.devices_file))
     api.login(eb.email, eb.password)
     return api
 
