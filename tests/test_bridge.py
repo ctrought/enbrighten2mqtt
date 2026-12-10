@@ -1,6 +1,8 @@
 """Bridge tests: discovery payloads and command routing, with no broker or LAN."""
 
 import json
+import signal
+import threading
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,10 @@ class FakeClient:
     def __init__(self):
         self.published = {}
         self.subscribed = []
+        self.disconnected = False
+
+    def disconnect(self):
+        self.disconnected = True
 
     def publish(self, topic, payload=None, retain=False):
         self.published[topic] = payload
@@ -50,6 +56,10 @@ class FakeWorker:
 
     def __init__(self):
         self.ctrl = FakeCtrl()
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
 
     def submit(self, fn):
         fn()
@@ -328,6 +338,33 @@ def test_new_light_on_account_is_added(bridge, monkeypatch, tmp_path):
     assert set(bridge._not_ours) == {"plug"}
     bridge.rescan()     # the login isn't repeated within the hour
     assert added == ["devnew"]
+
+
+# -- stopping -----------------------------------------------------------------
+
+def _join(name):
+    for t in threading.enumerate():
+        if t.name == name:
+            t.join(2)
+
+
+def test_stop_says_offline_then_disconnects(bridge):
+    bridge.stop()
+    assert bridge.client.published["home/lights/bridge/availability"] == "offline"
+    assert bridge.client.disconnected and bridge.workers["devabc"].stopped
+    bridge.client.disconnected = False
+    bridge.stop()                       # a second signal changes nothing
+    assert not bridge.client.disconnected
+
+
+def test_sigterm_stops_the_bridge(bridge, monkeypatch):
+    handlers = {}
+    monkeypatch.setattr(B.signal, "signal", lambda sig, fn: handlers.__setitem__(sig, fn))
+    bridge.stop_on_signals()
+    assert set(handlers) == {signal.SIGTERM, signal.SIGINT}
+    handlers[signal.SIGTERM](signal.SIGTERM, None)
+    _join("stop")
+    assert bridge.client.disconnected
 
 
 # -- reconnecting -------------------------------------------------------------

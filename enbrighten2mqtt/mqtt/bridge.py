@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import signal
 import threading
 import time
 from importlib import metadata
@@ -718,10 +719,29 @@ class Bridge:
         self.client.loop_forever()
 
     def stop(self):
+        if self._stopping.is_set():
+            return
+        log.info("stopping")
         self._stopping.set()
         for w in list(self.workers.values()):
             w.stop()
+        # A clean disconnect doesn't send the will, so say we're going.
+        self.client.publish(f"{self.cfg.mqtt.base_topic}/bridge/availability",
+                            "offline", retain=True)
         self.client.disconnect()
+
+    def stop_on_signals(self):
+        """Stop on SIGTERM or SIGINT, as `podman stop` or Ctrl-C send.
+
+        In a container the bridge is PID 1, which ignores SIGTERM unless it
+        handles it, so without this a stop waits for the engine to kill it.
+        Stopping takes MQTT client locks the interrupted thread may hold, so it
+        runs on a thread of its own.
+        """
+        def handler(_signum, _frame):
+            threading.Thread(target=self.stop, name="stop", daemon=True).start()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, handler)
 
 
 def _version() -> str | None:
@@ -804,4 +824,6 @@ def run(config_path: str = "config.yaml") -> None:
             "no devices to serve. Set enbrighten.email/password (+ an OEM creds "
             "file) for automatic login, or provide a devices.json / a `devices:` "
             "list in the config.")
-    Bridge(cfg, auto_add=not explicit).start()
+    bridge = Bridge(cfg, auto_add=not explicit)
+    bridge.stop_on_signals()
+    bridge.start()
