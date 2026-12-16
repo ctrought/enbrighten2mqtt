@@ -119,6 +119,8 @@ class Controller:
         if reverse is not None:
             dps[codec.DP_REVERSE] = bool(reverse)
         if mask is not None:
+            # A short mask leaves the rest of the strand on, however long it is.
+            mask = list(mask) + [True] * (len(self.state.mask) - len(mask))
             dps[codec.DP_MASK] = codec.encode_mask(mask)
         if kelvin is not None:
             colors = [codec.white_to_color(kelvin)]

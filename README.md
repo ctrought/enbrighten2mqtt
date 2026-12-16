@@ -20,7 +20,8 @@ Modeled on [govee2mqtt](https://github.com/wez/govee2mqtt).
 - **Effects:** all 21, with adjustable speed and direction
 - **Scenes:** all 58 built-in presets, plus DIY and edited scenes from the app
 - **Colour sequences:** 1–6 colours
-- **Individual bulbs:** on/off for each of the 12 bulbs
+- **Individual bulbs:** on/off for every bulb on the strand (12 on the standard kit;
+  longer or cut strands get one switch per bulb the controller reports)
 - **Extras:** auto-off timer and saved presets
 - **Two-way state:** changes from the app or the physical button show up in Home
   Assistant
@@ -312,7 +313,7 @@ Each light gets these entities:
 | Scene | `select` | Built-in, learned and DIY scenes, plus saved presets |
 | Color 1–6 | `light` | One colour of the sequence each, with Home Assistant's colour picker. Turning one on adds it to the sequence, and turning it off removes it. Brightness dims that colour only |
 | Colors | `text` | The whole sequence as text, comma-separated, as `#RRGGBB` or `#RRGGBBWW` |
-| Bulb 1–12 | `switch` | Turns one bulb on or off |
+| Bulb 1–*n* | `switch` | Turns one bulb on or off; one per bulb the controller reports (12 on the standard kit) |
 | Auto-off timer | `number` | Minutes until the light turns off. `0` cancels it |
 | Reverse effect direction | `switch` | Runs effects the other way |
 | Preset name | `text` | The name to use for Save preset |
@@ -433,8 +434,6 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 
 - **Per-bulb colour isn't possible.** The protocol has per-bulb on/off and a
   sequence of 1–6 colours, and the app offers nothing finer.
-- **The bulb count is fixed at 12.** The app supports cut or extended strands, but
-  other lengths would need a configurable number of switches.
 - **Schedules aren't exposed.** They're Tuya cloud timers rather than device
   settings. Use Home Assistant automations instead.
 - **DIY scenes can't be created in the app from Home Assistant.** Saved presets are

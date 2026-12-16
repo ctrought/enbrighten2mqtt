@@ -56,6 +56,13 @@ def test_power_and_mask():
     assert c.dev.dps[104] == "011111111111"
 
 
+def test_short_mask_fills_a_longer_strand():
+    c = make_ctrl()
+    c.state.mask = [True] * 72          # as reported by a 72-bulb strand
+    c.set_mask([False, False])
+    assert c.dev.dps[104] == "00" + "1" * 70
+
+
 def test_incoming_dps_update_state():
     seen = []
     c = Controller(DeviceInfo("id", "1.2.3.4", "key", 3.5), on_state=seen.append)

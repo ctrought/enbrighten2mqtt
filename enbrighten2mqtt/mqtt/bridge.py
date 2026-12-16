@@ -275,6 +275,9 @@ class Bridge:
         # False when devices are listed in config: serve those and no others.
         self.auto_add = auto_add
         self.workers: dict[str, DeviceWorker] = {}
+        # Bulb switches announced per device, so a strand that turns out longer
+        # or shorter than first announced gets its switches re-announced.
+        self._bulb_counts: dict[str, int] = {}
         self.scenes = SceneStore(
             scenes_path(cfg.enbrighten.devices_file),
             on_change=self._scenes_changed)
@@ -403,7 +406,7 @@ class Bridge:
             worker.submit(lambda: c.apply(countdown=round(minutes * 60)))
         elif leaf.startswith("bulb/"):
             n = int(leaf.removeprefix("bulb/"))
-            if not 1 <= n <= codec.NUM_BULBS:
+            if not 1 <= n <= len(c.state.mask):
                 raise ValueError(f"no bulb {n}")
             on = payload == "ON"
 
@@ -451,6 +454,11 @@ class Bridge:
                             "online" if online else "offline", retain=True)
 
     def _publish_state(self, dcfg: DeviceConfig, state):
+        announced = self._bulb_counts.get(dcfg.dev_id)
+        if announced is not None and announced != len(state.mask) and state.mask:
+            log.info("device %s has %d bulbs; updating its bulb switches",
+                     dcfg.dev_id[:8], len(state.mask))
+            self._publish_discovery(dcfg)
         ls = state.light
         first = (ls.colors or [Color(w=255)])[0]
         look = self.scenes.look_matching(state.raw)
@@ -578,7 +586,7 @@ class Bridge:
                 "command_topic": cmd(f"color/{n}"),
                 "brightness": True, "supported_color_modes": ["rgbw"],
             })
-        for n in range(1, codec.NUM_BULBS + 1):
+        for n in range(1, self._bulb_count(d.dev_id) + 1):
             entities[f"bulb_{n}"] = ("switch", {
                 "name": f"Bulb {n}", "icon": "mdi:lightbulb-outline",
                 "state_topic": attrs,
@@ -607,11 +615,25 @@ class Bridge:
         })
         return out
 
+    def _bulb_count(self, dev_id: str) -> int:
+        """Bulbs on the strand, from the mask the light reports (dp104 has one
+        character per bulb); the 12-bulb default until the light has reported."""
+        w = self.workers.get(dev_id)
+        mask = w.ctrl.state.mask if w else None
+        return len(mask) if mask else codec.NUM_BULBS
+
     def _publish_discovery(self, d: DeviceConfig):
         for component, conf in self._discovery_payloads(d).values():
             self.client.publish(
                 f"{self.cfg.mqtt.discovery_prefix}/{component}/{conf['unique_id']}/config",
                 json.dumps(conf), retain=True)
+        count = self._bulb_count(d.dev_id)
+        for n in range(count + 1, self._bulb_counts.get(d.dev_id, 0) + 1):
+            # An empty retained config removes the entity from Home Assistant.
+            self.client.publish(
+                f"{self.cfg.mqtt.discovery_prefix}/switch/enbrighten_{d.dev_id}_bulb_{n}/config",
+                "", retain=True)
+        self._bulb_counts[d.dev_id] = count
         worker = self.workers.get(d.dev_id)
         self._publish_online(d, bool(worker and worker.online))
 

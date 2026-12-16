@@ -160,6 +160,41 @@ def test_bad_bulb_rejected(bridge):
         bridge._route("home/lights/devabc/set/bulb/13", "ON")
 
 
+def bulb_switches(b):
+    return sorted(int(k.removeprefix("bulb_")) for k in b._discovery_payloads(DEV)
+                  if k.startswith("bulb_"))
+
+
+def test_bulb_switches_follow_strand_length(bridge):
+    bridge.workers["devabc"].ctrl.state.mask = [True] * 72
+    assert bulb_switches(bridge) == list(range(1, 73))
+
+
+def test_long_strand_bulb_commands(bridge):
+    ctrl = bridge.workers["devabc"].ctrl
+    ctrl.state.mask = [True] * 72
+    bridge._route("home/lights/devabc/set/bulb/72", "OFF")
+    assert calls(bridge)[0]["mask"] == [True] * 71 + [False]
+    with pytest.raises(ValueError):
+        bridge._route("home/lights/devabc/set/bulb/73", "ON")
+
+
+def test_bulb_switches_reannounced_when_length_changes(bridge):
+    ctrl = bridge.workers["devabc"].ctrl
+    cfg_topic = "homeassistant/switch/enbrighten_devabc_bulb_{}/config".format
+    bridge._publish_discovery(DEV)                      # before the light reports
+    assert cfg_topic(12) in bridge.client.published
+    assert cfg_topic(13) not in bridge.client.published
+    ctrl.state.mask = [True] * 72                       # light reports 72 bulbs
+    bridge._publish_state(DEV, ctrl.state)
+    assert json.loads(bridge.client.published[cfg_topic(72)])["name"] == "Bulb 72"
+    ctrl.state.mask = [True] * 36                       # strand shortened
+    bridge._publish_state(DEV, ctrl.state)
+    assert json.loads(bridge.client.published[cfg_topic(36)])["name"] == "Bulb 36"
+    assert bridge.client.published[cfg_topic(37)] == ""  # removed from HA
+    assert bridge.client.published[cfg_topic(72)] == ""
+
+
 def test_save_preset_uses_name(bridge):
     bridge._route("home/lights/devabc/set/preset_name", " Porch ")
     bridge._route("home/lights/devabc/set/save_preset", "PRESS")
