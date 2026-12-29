@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -23,9 +24,15 @@ import requests
 
 from .signing import sign_request
 
+log = logging.getLogger("enbrighten2mqtt.cloud")
+
 # What the account's sign-in alerts call this client. The app sends the phone's
 # model here; the field isn't signed.
 PLATFORM = "Home Assistant"
+
+NO_LIGHTS = ("signed in, but this Enbrighten account has no lights. Pair them in the "
+             "Enbrighten app first: lights paired in the Tuya or Smart Life app are "
+             "on a different account")
 
 
 def new_device_id() -> str:
@@ -248,6 +255,9 @@ class TuyaOemApi:
         return []
 
     def _home_devices(self, gid) -> list[dict]:
+        """A home's devices. Raises if no list API answered, so that an outage
+        isn't taken for a home without any."""
+        answered, error = False, None
         for action, ver, tmpl in self._DEVICE_LIST_APIS:
             data = {k: (gid if v == "{gid}" else
                         str(gid) if v == "{gid!s}" else v)
@@ -255,18 +265,30 @@ class TuyaOemApi:
             try:
                 items = self._extract_devices(
                     self._call(action, version=ver, data=data))
-            except TuyaOemError:
+            except TuyaOemError as e:
+                error = e
                 continue
+            answered = True
             if items:
                 return items
+        if error and not answered:
+            raise error
         return []
 
     def devices(self) -> list[Device]:
         out: list[Device] = []
         seen: set[str] = set()
+        error: TuyaOemError | None = None
         for home in self.homes():
             gid = home.get("gid") or home.get("groupId") or home.get("id")
-            for d in self._home_devices(gid):
+            try:
+                items = self._home_devices(gid)
+            except TuyaOemError as e:
+                log.warning("couldn't list the devices in one of the account's "
+                            "homes: %s", e)
+                error = e
+                continue
+            for d in items:
                 did = d.get("devId") or d.get("id")
                 if not did or did in seen:
                     continue
@@ -281,10 +303,16 @@ class TuyaOemApi:
                     ip=None,
                     version=str(d.get("verSw") or d.get("version") or ""),
                     online=bool(d.get("isOnline") or d.get("cloudOnline")), raw=d))
+        if error and not out:
+            raise error
         return out
 
 
 def save_devices(devices: list[Device], path: str = "devices.json") -> None:
+    """Cache the devices' keys. An empty list is never written: it would replace
+    keys that still work, and there's nothing in it to use."""
+    if not devices:
+        return
     p = Path(path)
     p.write_text(json.dumps([d.to_json() for d in devices], indent=2))
     os.chmod(p, 0o600)

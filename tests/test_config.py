@@ -4,8 +4,12 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
+from enbrighten2mqtt.cloud.tuya_oem import Device, save_devices
 from enbrighten2mqtt.config import (Config, DeviceConfig, devices_from_json,
                                     parse_device_ips, pin_device_ip)
+from enbrighten2mqtt.mqtt import bridge as B
 from enbrighten2mqtt.mqtt.bridge import bootstrap_devices
 
 
@@ -58,6 +62,67 @@ def test_bootstrap_refresh_never_skips_login(tmp_path):
     cfg.enbrighten.devices_file = str(tmp_path / "missing.json")
     # refresh=never + missing cache -> no login attempted, empty list.
     assert bootstrap_devices(cfg) == []
+
+
+@pytest.fixture
+def account(tmp_path, monkeypatch):
+    """A config with an account, and a cloud that lists `lights`."""
+    cfg = Config.load(str(tmp_path / "none.yaml"))
+    eb = cfg.enbrighten
+    eb.email, eb.password, eb.refresh = "a@b.com", "pw", "if_missing"
+    eb.devices_file = str(tmp_path / "devices.json")
+    eb.oem_creds = str(tmp_path / "oem.json")
+    Path(eb.oem_creds).write_text("{}")
+    lights, logins = [], []
+
+    class Api:
+        def devices(self):
+            return list(lights)
+
+        def device_properties(self, dev_id):
+            return {}
+
+    monkeypatch.setattr(B, "_cloud_login", lambda c: logins.append(1) or Api())
+    return cfg, lights, logins
+
+
+def light(dev_id="eb1", key="k"):
+    return Device(dev_id, "L", key, "pid", "dj", None, "", True, {})
+
+
+def test_lights_paired_after_an_empty_first_login_are_found(account, caplog):
+    cfg, lights, logins = account
+    assert bootstrap_devices(cfg) == []
+    assert "this Enbrighten account has no lights" in caplog.text
+    assert not Path(cfg.enbrighten.devices_file).exists()
+    lights.append(light())                      # paired in the app, then restarted
+    assert [d.dev_id for d in bootstrap_devices(cfg)] == ["eb1"]
+    bootstrap_devices(cfg)                      # cached now, so no more sign-ins
+    assert len(logins) == 2
+
+
+@pytest.mark.parametrize("cache", ["[]", "", "{nope", '[{"name": "no id"}]', "null"])
+def test_useless_cache_counts_as_missing(account, cache):
+    cfg, lights, logins = account
+    lights.append(light())
+    Path(cfg.enbrighten.devices_file).write_text(cache)
+    assert [d.dev_id for d in bootstrap_devices(cfg)] == ["eb1"]
+    assert logins == [1]
+
+
+def test_useless_cache_with_refresh_never_still_doesnt_sign_in(account):
+    cfg, _, logins = account
+    cfg.enbrighten.refresh = "never"
+    Path(cfg.enbrighten.devices_file).write_text("[]")
+    assert bootstrap_devices(cfg) == [] and logins == []
+
+
+def test_empty_answer_keeps_cached_keys(account):
+    cfg, _, logins = account
+    cfg.enbrighten.refresh = "always"
+    save_devices([light()], cfg.enbrighten.devices_file)
+    assert [d.dev_id for d in bootstrap_devices(cfg)] == ["eb1"]
+    assert logins == [1]
 
 
 def test_discovery_interval(monkeypatch, tmp_path):

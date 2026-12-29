@@ -6,6 +6,7 @@ import pytest
 
 from enbrighten2mqtt import hassio
 from enbrighten2mqtt.__main__ import build_parser
+from enbrighten2mqtt.cloud.tuya_oem import TuyaOemApi
 
 ENV = ("OEM_CREDS", "DEVICES_FILE", "ENBRIGHTEN_EMAIL", "ENBRIGHTEN_PASSWORD")
 
@@ -93,3 +94,15 @@ def test_addon_device_ips_option(monkeypatch, tmp_path):
         monkeypatch.setenv(var, "")     # restored after the test
     assert hassio.apply_addon_options()
     assert hassio.os.environ["DEVICE_IPS"] == "ebaaaaaa=10.0.0.1,ebbbbbbb=10.0.0.2"
+
+
+def test_login_to_an_account_without_lights_says_so(monkeypatch, tmp_path):
+    (tmp_path / "oem.json").write_text('{"client_id": "c", "hmac_key": "k"}')
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "pw")
+    monkeypatch.setattr(TuyaOemApi, "login", lambda self, email, password: None)
+    monkeypatch.setattr(TuyaOemApi, "devices", lambda self: [])
+    args = build_parser().parse_args(
+        ["login", "--creds", "oem.json", "--email", "a@b.com"])
+    with pytest.raises(SystemExit, match="has no lights"):
+        args.func(args)
+    assert not (tmp_path / "devices.json").exists()

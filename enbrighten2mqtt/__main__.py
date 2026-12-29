@@ -36,13 +36,16 @@ def cmd_extract_keys(args):
 
 
 def cmd_login(args):
-    from .cloud.tuya_oem import TuyaOemApi, save_devices, stable_device_id
+    from .cloud.tuya_oem import (NO_LIGHTS, TuyaOemApi, save_devices,
+                                 stable_device_id)
     creds = _load_json(args.creds)
     email = args.email or input("Enbrighten account email: ")
     password = getpass.getpass("Enbrighten password: ")
     api = TuyaOemApi(creds, device_id=stable_device_id(args.out))
     api.login(email, password)
     devices = api.devices()
+    if not devices:
+        sys.exit(f"{NO_LIGHTS}.")
     save_devices(devices, args.out)
     # Best-effort per-product DP schema (generic device support); non-fatal.
     try:

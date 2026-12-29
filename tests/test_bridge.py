@@ -377,6 +377,68 @@ def test_new_light_on_account_is_added(bridge, monkeypatch, tmp_path):
     assert added == ["devnew"]
 
 
+def test_light_seen_before_it_was_paired_is_added_later(bridge, monkeypatch, tmp_path):
+    eb = bridge.cfg.enbrighten
+    eb.email, eb.password = "a@b.com", "pw"
+    eb.oem_creds = str(tmp_path / "oem.json")
+    Path(eb.oem_creds).write_text("{}")
+    bridge.workers.clear()              # signed in to an account with no lights
+    clock, on_account = [1.8e9], []
+    monkeypatch.setattr(B.time, "time", lambda: clock[0])
+    monkeypatch.setattr(B, "discover", lambda: {"devnew": {"ip": "10.0.0.7"}})
+    monkeypatch.setattr(B, "_login_and_cache", lambda cfg, store=None: Path(
+        eb.devices_file).write_text(json.dumps(on_account)))
+    monkeypatch.setattr(bridge, "add_device", lambda d:
+                        bridge.workers.__setitem__(d.dev_id, FakeWorker()))
+    bridge.rescan()
+    bridge.rescan()                     # still on the Tuya app's account
+    assert bridge._not_ours == {} and not bridge.workers
+    on_account.append({"dev_id": "devnew", "local_key": "k"})
+    clock[0] += B.CLOUD_RECHECK
+    bridge.rescan()
+    assert set(bridge.workers) == {"devnew"}
+
+
+# -- starting -----------------------------------------------------------------
+
+@pytest.fixture
+def started(monkeypatch, tmp_path):
+    """run() with no lights, recording whether the bridge started."""
+    cfg, out = Config(), []
+    cfg.enbrighten.devices_file = str(tmp_path / "devices.json")
+    cfg.enbrighten.oem_creds = str(tmp_path / "oem.json")
+    Path(cfg.enbrighten.oem_creds).write_text("{}")
+    monkeypatch.setattr(B.Config, "load", lambda path: cfg)
+    monkeypatch.setattr(B, "_login_and_cache", lambda *a: None)
+    monkeypatch.setattr(B.Bridge, "stop_on_signals", lambda self: None)
+    monkeypatch.setattr(B.Bridge, "start", lambda self: out.append(self))
+    return cfg, out
+
+
+def test_run_waits_for_lights_when_the_account_has_none(started):
+    cfg, out = started
+    cfg.enbrighten.email, cfg.enbrighten.password = "a@b.com", "pw"
+    B.run()
+    assert len(out) == 1
+
+
+def test_run_exits_when_it_cant_fetch_lights(started):
+    cfg, out = started
+    with pytest.raises(SystemExit, match="device_refresh"):
+        B.run()
+    cfg.enbrighten.email, cfg.enbrighten.password = "a@b.com", "pw"
+    cfg.enbrighten.refresh = "never"
+    with pytest.raises(SystemExit, match="device_refresh"):
+        B.run()
+    assert out == []
+
+
+def test_no_devices_keeps_imported_scenes(bridge):
+    bridge.scenes.import_scenes([{"name": "Porch", "mode": 19, "effect": 5}])
+    assert B.import_custom_scenes(None, [], "unused", bridge.scenes) == []
+    assert "Porch" in bridge.scenes.scene_names()
+
+
 # -- scene names --------------------------------------------------------------
 
 def _join(name):

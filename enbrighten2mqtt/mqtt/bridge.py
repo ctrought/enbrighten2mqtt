@@ -745,10 +745,13 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             log.warning("couldn't check the account for new lights: %s", e)
             return
-        for d in devices_from_json(self.cfg.enbrighten.devices_file):
+        for d in _cached_devices(self.cfg.enbrighten.devices_file):
             if d.dev_id not in self.workers:
                 self.add_device(d)
-        self._mark_not_ours({i for i in unknown if i not in self.workers})
+        # With no lights yet, the user is still pairing them: a light seen here
+        # before it's on the account mustn't be set aside for a month.
+        if self.workers:
+            self._mark_not_ours({i for i in unknown if i not in self.workers})
 
     def _load_not_ours(self) -> dict[str, float]:
         try:
@@ -852,7 +855,13 @@ def refresh_custom_scenes(cfg: Config, store: SceneStore) -> list[str]:
 
 def import_custom_scenes(api, devices, path: str,
                          store: SceneStore | None = None) -> list[str]:
-    """Bring the app's DIY scenes (kept in its cloud storage) into the store."""
+    """Bring the app's DIY scenes (kept in its cloud storage) into the store.
+
+    They're stored per device, so with no devices there's nothing to read, and
+    the scenes imported before are kept.
+    """
+    if not devices:
+        return []
     modes: dict[int, dict] = {}
     for d in devices:
         for rec in custom_modes(api.device_properties(d.dev_id)):
@@ -861,11 +870,14 @@ def import_custom_scenes(api, devices, path: str,
 
 
 def _login_and_cache(cfg: Config, store: SceneStore | None = None) -> None:
-    from ..cloud.tuya_oem import save_devices
+    from ..cloud.tuya_oem import NO_LIGHTS, save_devices
     eb = cfg.enbrighten
     log.info("logging in to Enbrighten to fetch device keys...")
     api = _cloud_login(cfg)
     devices = api.devices()
+    if not devices:
+        log.warning("%s. Once they're paired, restart to pick them up", NO_LIGHTS)
+        return
     save_devices(devices, eb.devices_file)
     log.info("fetched %d device(s) -> %s", len(devices), eb.devices_file)
     try:
@@ -876,6 +888,15 @@ def _login_and_cache(cfg: Config, store: SceneStore | None = None) -> None:
         log.warning("couldn't import DIY scenes from the app: %s", e)
 
 
+def _cached_devices(path: str) -> list[DeviceConfig]:
+    """The devices in devices.json; none if it's missing, empty or damaged."""
+    try:
+        return devices_from_json(path)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log.warning("ignoring unreadable %s: %s", path, e)
+        return []
+
+
 def bootstrap_devices(cfg: Config) -> list[DeviceConfig]:
     """Resolve the devices to serve.
 
@@ -883,10 +904,13 @@ def bootstrap_devices(cfg: Config) -> list[DeviceConfig]:
     a cached devices.json; and when that cache is missing or stale AND account
     credentials are configured, log into Enbrighten automatically to (re)build
     it. This lets the container/add-on self-provision from just email+password.
+
+    A cache with no devices counts as missing. Versions before 0.5.0 saved one
+    when the account had no lights yet, and then never signed in again.
     """
     eb = cfg.enbrighten
-    have_cache = Path(eb.devices_file).exists()
-    want_login = eb.refresh == "always" or (not have_cache and eb.refresh != "never")
+    cached = _cached_devices(eb.devices_file)
+    want_login = eb.refresh == "always" or (not cached and eb.refresh != "never")
     if want_login and eb.email and eb.password:
         if not Path(eb.oem_creds).exists():
             log.warning("auto-login skipped: OEM creds file %s not found",
@@ -894,16 +918,17 @@ def bootstrap_devices(cfg: Config) -> list[DeviceConfig]:
         else:
             try:
                 _login_and_cache(cfg)
+                return _cached_devices(eb.devices_file)
             except SystemExit:
                 raise
             except Exception as e:  # noqa: BLE001
-                if have_cache:
+                if cached:
                     log.warning("auto-login failed (%s); using cached %s",
                                 e, eb.devices_file)
                 else:
                     raise SystemExit(f"auto-login failed and no cached devices "
                                      f"to fall back on: {e}")
-    return devices_from_json(eb.devices_file)
+    return cached
 
 
 def run(config_path: str = "config.yaml") -> None:
@@ -912,11 +937,14 @@ def run(config_path: str = "config.yaml") -> None:
     explicit = bool(cfg.devices)
     if not explicit:
         cfg.devices = bootstrap_devices(cfg)
-    if not cfg.devices:
-        raise SystemExit(
-            "no devices to serve. Set enbrighten.email/password (+ an OEM creds "
-            "file) for automatic login, or provide a devices.json / a `devices:` "
-            "list in the config.")
     bridge = Bridge(cfg, auto_add=not explicit)
+    # With an account to check, keep running: rescans add the lights once they're
+    # paired, where exiting would have a restart policy sign in over and over.
+    if not cfg.devices and not bridge._can_login():
+        raise SystemExit(
+            "no devices to serve, and no way to fetch them. Set the Enbrighten "
+            "account's email and password, and leave device_refresh "
+            "(DEVICES_REFRESH) at if_missing or always; or provide a devices.json "
+            "or a `devices:` list in the config.")
     bridge.stop_on_signals()
     bridge.start()
