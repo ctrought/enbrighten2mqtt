@@ -495,16 +495,17 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 
 ### A light keeps going unavailable
 
-The two usual causes are weak Wi-Fi and something else using the light's local
-connection. These lights accept one LAN session at a time, so remove them from
-LocalTuya, a second bridge or anything else that connects to them directly.
+The usual cause is weak Wi-Fi, especially outdoors. Other local connections can add to
+it: a light accepts only a few at a time (three, on the one tested) and turns the rest
+away, so remove your lights from LocalTuya, a second bridge or anything else that
+connects to them directly.
 
 The numbers in the log's `device … error` lines help narrow it down:
 
 | In the log | Usually means |
 |---|---|
-| `901`, `902`, `905` or `not seen in a LAN scan` | The light didn't answer: weak Wi-Fi, no power, or its one session is taken |
-| `914` now and then, followed by `online` | The same. The connection broke while it was being set up |
+| `901`, `902`, `905` or `not seen in a LAN scan` | The light didn't answer: weak Wi-Fi or no power |
+| `914` now and then, followed by `online` | The connection broke while it was being set up, or the light had too many others |
 | `914` every time, never `online` | The key is wrong, usually after re-pairing. [Resync](#resyncing-with-the-app) |
 
 The log can't confirm that Wi-Fi is the cause, because the bridge doesn't get the

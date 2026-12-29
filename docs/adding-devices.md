@@ -23,8 +23,8 @@ LAN, and how to add it to the bridge.
 You need the light paired in the Enbrighten app, plus the bridge's container image.
 The commands below use it because it includes what `login` needs.
 
-**Stop the bridge first.** These lights serve one LAN session at a time, so a
-running bridge will conflict with the commands below.
+**Stop the bridge first.** These lights accept only a few LAN sessions at a time, so a
+running bridge can conflict with the commands below.
 
 Set up a shortcut for the commands:
 

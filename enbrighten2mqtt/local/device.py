@@ -93,7 +93,7 @@ class LocalDevice:
         if not v:
             raise DeviceError(f"could not reach {self.info.ip} on any protocol")
         self.info.version = v
-        self.close()    # these devices serve one LAN session at a time
+        self.close()    # these devices accept only a few LAN sessions at a time
         d = tinytuya.Device(self.info.dev_id, self.info.ip, self.info.local_key,
                             version=float(v))
         d.set_socketPersistent(True)
