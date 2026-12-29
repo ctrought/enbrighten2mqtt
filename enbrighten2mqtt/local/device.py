@@ -25,10 +25,16 @@ _IO_TIMEOUT = 5.0       # status and writes wait for the device's reply
 _POLL_TIMEOUT = 0.2     # receive() must not hold up queued commands
 _ERR_EMPTY_REPLY = "904"    # tinytuya's "Unexpected Payload": an ack with no data,
                             # which these devices send routinely; the link is fine
+ERR_KEY = "914"         # tinytuya's "Check device key or version": the handshake
+                        # failed, from a wrong key or a link that broke during it
 
 
 class DeviceError(RuntimeError):
     """The device refused or failed a request; the session should reconnect."""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code        # tinytuya's error number
 
 
 @dataclass
@@ -41,6 +47,12 @@ class DeviceInfo:
 
 def detect_version(info: DeviceInfo, timeout: float = 5.0) -> float | None:
     """Find the protocol version that gives a readable status reply."""
+    return _try_versions(info, timeout)[0]
+
+
+def _try_versions(info: DeviceInfo, timeout: float = 5.0) -> tuple[float | None, set[str]]:
+    """The version that works, or None and the error numbers the others gave."""
+    errors: set[str] = set()
     order = ([info.version] if info.version else []) + list(_VERSIONS)
     for v in order:
         if v is None:
@@ -53,8 +65,10 @@ def detect_version(info: DeviceInfo, timeout: float = 5.0) -> float | None:
             continue
         if isinstance(status, dict) and "dps" in status:
             log.info("device %s speaks protocol %s", info.dev_id, v)
-            return float(v)
-    return None
+            return float(v), set()
+        if isinstance(status, dict) and status.get("Err"):
+            errors.add(str(status["Err"]))
+    return None, errors
 
 
 class LocalDevice:
@@ -69,9 +83,15 @@ class LocalDevice:
     # -- lifecycle ----------------------------------------------------------
 
     def connect(self) -> None:
-        v = self.info.version or detect_version(self.info)
+        v, errors = self.info.version, set()
         if not v:
-            raise RuntimeError(f"could not reach {self.info.ip} on any protocol")
+            v, errors = _try_versions(self.info)
+        if not v and ERR_KEY in errors:
+            # It answered, so it's there: with a wrong key no version works.
+            raise DeviceError(f"{self.info.ip} answers, but not to this key on any "
+                              f"protocol ({ERR_KEY})", ERR_KEY)
+        if not v:
+            raise DeviceError(f"could not reach {self.info.ip} on any protocol")
         self.info.version = v
         self.close()    # these devices serve one LAN session at a time
         d = tinytuya.Device(self.info.dev_id, self.info.ip, self.info.local_key,
@@ -138,7 +158,8 @@ class LocalDevice:
         """Like _unwrap, but raise so the caller doesn't assume success."""
         data = self._unwrap(data)
         if isinstance(data, dict) and data.get("Err"):
-            raise DeviceError(f"{data.get('Error', 'device error')} ({data['Err']})")
+            raise DeviceError(f"{data.get('Error', 'device error')} ({data['Err']})",
+                              str(data["Err"]))
         return data
 
     def _unwrap(self, data):

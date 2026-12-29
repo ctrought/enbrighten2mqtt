@@ -10,8 +10,7 @@ Modeled on [govee2mqtt](https://github.com/wez/govee2mqtt).
 > **Status:** verified on real hardware with one model, Enbrighten Eternity
 > Landscape Lights (`wagmuetuwhn4lgr7`, Tuya LAN protocol 3.5), run as a
 > container and controlled from Home Assistant. Other models, including the
-> eave lights, and the Home Assistant app's install steps are untested. See
-> [Supported devices](#supported-devices).
+> eave lights, are untested. See [Supported devices](#supported-devices).
 
 ## Features
 
@@ -79,7 +78,8 @@ keys in `devices.json`.
 
 Control commands never go through the cloud. Once the keys are cached, the bridge
 keeps working if the internet or Tuya is down. It only needs to log in again when
-you add or re-pair a light, or to pick up new DIY scenes.
+you add or re-pair a light, or to pick up new DIY scenes. It does most of that by
+itself, and you can [resync](#resyncing-with-the-app) at any time.
 
 The bridge finds each light's IP on the LAN rather than storing it, and rescans
 every 5 minutes. A light that gets a new IP from DHCP reconnects at the new
@@ -97,6 +97,8 @@ issued.
 - Home Assistant with the **MQTT** integration and a broker, such as Mosquitto.
 - An Enbrighten account with the lights already paired in the Enbrighten app. The
   bridge signs in with it to read the lights' keys (see [Device keys](#device-keys)).
+  Lights paired in the Tuya or Smart Life app are on a different account, so the
+  bridge can't see them until you pair them in the Enbrighten app.
 - A host on the **same LAN segment** as the lights, running Docker or Podman with
   host networking, or Home Assistant OS or Supervised for the app. Discovery
   listens for the lights' UDP broadcasts (ports 6666 and 6667) and probes every
@@ -121,7 +123,7 @@ When it signs in at startup is controlled by `enbrighten.refresh`
 
 | Value | Behaviour |
 |---|---|
-| `if_missing` (default) | Sign in only when there's no cached `devices.json` |
+| `if_missing` (default) | Sign in only when there's no cached `devices.json`, or it has no lights in it |
 | `always` | Sign in at every start, refreshing the keys and DIY scenes |
 | `never` | Never sign in. Use `devices.json` or the `devices:` list in `config.yaml` as written |
 
@@ -130,12 +132,21 @@ and uses the cache. With no cache it exits with
 `auto-login failed and no cached devices to fall back on`. A restart policy
 retries, so fix a wrong email or password rather than leaving it to retry.
 
+If signing in works but the account has no lights, the bridge says so in the log and
+keeps running. Pair the lights in the Enbrighten app, then
+[resync](#resyncing-with-the-app) or restart.
+
 With the account set, `refresh` not `never` and no `devices:` list in
 `config.yaml`, the bridge also signs in while it runs:
 
 - **When two LAN rescans in a row find an unknown Tuya device,** at most once
   an hour, to check whether it's a new light on your account. A device that
   isn't on it is left alone for 30 days (see [How it works](#how-it-works)).
+- **When a light keeps rejecting its key,** in the same hourly check, in case it was
+  re-paired. If the account has no new key for it, it isn't checked again until
+  the light has connected.
+- **When you press Resync from Enbrighten app** (see
+  [Resyncing with the app](#resyncing-with-the-app)).
 - **When a light shows a scene it knows only by number,** such as a new DIY
   scene, to look up the scene's name. It tries a minute after the scene first
   appears, then 5 minutes, 15 minutes and an hour later while it's still unnamed:
@@ -147,8 +158,22 @@ bridge signs in as **Home Assistant**, with the same device ID every time, so
 that only its first sign-in appears as new. The ID is kept in `cloud_device_id`,
 next to `devices.json`, and the `login` and `scenes import` commands use it too.
 
-Re-pairing a light in the app changes its key. Delete `devices.json`, or set
-`DEVICES_REFRESH=always` once, and restart.
+### Resyncing with the app
+
+To have the bridge sign in and read everything again, press **Resync from Enbrighten
+app** on the **Enbrighten2MQTT** device in Home Assistant. It adds new lights, picks up
+changed keys and imports new and edited DIY scenes, without a restart. The log shows
+the result. Lights you've removed from the account stay until you restart.
+
+The button is there when the bridge can sign in by itself: the account is set,
+`device_refresh` isn't `never`, and there's no `devices:` list in `config.yaml`.
+
+You can also set `device_refresh` (`DEVICES_REFRESH`) to `always` and restart, then set
+it back to `if_missing`.
+
+Re-pairing a light in the app changes its key, so the light stops responding. The
+bridge usually notices within about 15 minutes and fetches the new key, unless
+`discovery_interval` is `0`. Resync to do it at once.
 
 ### Without storing your password
 
@@ -232,15 +257,16 @@ then `sudo systemctl restart enbrighten2mqtt`.
 
 ### Home Assistant app (add-on)
 
-Use this for Home Assistant OS or Supervised. It runs the same image, but the
-install steps themselves haven't been tested yet.
+Use this for Home Assistant OS or Supervised. It runs the same image.
 
-1. Go to **Settings > Apps > Install app**, then **⋮ > Repositories**, and add
+1. Check that your lights are paired in the **Enbrighten** app, not only in the Tuya or
+   Smart Life app.
+2. Go to **Settings > Apps > Install app**, then **⋮ > Repositories**, and add
    `https://github.com/ctrought/enbrighten2mqtt`.
-2. Install **Enbrighten2MQTT**.
-3. In **Configuration**, set `enbrighten_email` and `enbrighten_password`. Leave
+3. Install **Enbrighten2MQTT**.
+4. In **Configuration**, set `enbrighten_email` and `enbrighten_password`. Leave
    the `mqtt_*` options blank to use your existing MQTT broker app.
-4. Start it.
+5. Start it.
 
 ### From source
 
@@ -320,6 +346,12 @@ Each light gets these entities:
 | Save preset | `button` | Saves what's showing now |
 | Connectivity | `binary_sensor` | Whether the bridge can reach the light |
 
+The bridge has its own device, **Enbrighten2MQTT**, with one entity:
+
+| Entity | Type | What it does |
+|---|---|---|
+| Resync from Enbrighten app | `button` | Reads lights, keys and DIY scenes from your account again (see [Resyncing with the app](#resyncing-with-the-app)) |
+
 ### How effects and scenes interact
 
 These work the same way as in the app:
@@ -346,7 +378,7 @@ The lights can't list their scenes, so the bridge gets them from four places:
 | Source | Where it comes from | Keeping it up to date |
 |---|---|---|
 | **Built-in** | The 58 presets from the app's Celebration, Every Day and Game Day tabs | Included with the bridge |
-| **DIY and edited** | The app's cloud storage, read when the bridge logs in | New DIY scenes are looked up automatically (see below). For edits, run an [import](#command-line), then restart |
+| **DIY and edited** | The app's cloud storage, read when the bridge logs in | New DIY scenes are looked up automatically (see below). For edits, [resync](#resyncing-with-the-app) |
 | **Learned** | Any unknown scene the light reports, saved with a name like `scene_2a` | Automatic. Takes the app's name once the bridge finds it, or [rename it](#mqtt-topics) yourself |
 | **Saved presets** | Saved from Home Assistant with Save preset | Stored on the bridge only, so they don't appear in the app |
 
@@ -379,6 +411,7 @@ discovery, so you rarely need them directly:
 | `…/set` | command | JSON light command, as Home Assistant sends it |
 | `…/set/advanced` | command | JSON for automations (below) |
 | `…/set/<option>` | command | Plain values for `speed`, `effect`, `scene`, `colors`, `timer`, `bulb/<n>`, `reverse` and the other helper entities |
+| `enbrighten2mqtt/bridge/set/resync` | command | Any payload: [resyncs with the app](#resyncing-with-the-app) |
 
 The attributes are also shown on the light entity.
 
@@ -448,16 +481,36 @@ another, see [Adding support for a new device](docs/adding-devices.md).
 |---|---|
 | `auto-login failed and no cached devices to fall back on` | Check `ENBRIGHTEN_EMAIL` and `ENBRIGHTEN_PASSWORD`, and that the host can reach the internet, then restart |
 | `auto-login skipped: OEM creds file … not found` | The image has no [app constants](#app-constants). Use the published image, or add `secrets/oem.json` to your own build |
-| `no devices to serve` | Set the account, or provide `devices.json` or a `devices:` list. See [Device keys](#device-keys) |
+| `this Enbrighten account has no lights` | The sign-in worked, but no lights are paired to that account. Pair them in the Enbrighten app (the Tuya and Smart Life apps use different accounts), then [resync](#resyncing-with-the-app) or restart |
+| `no devices to serve` | Set the account, or provide `devices.json` or a `devices:` list. See [Device keys](#device-keys). On versions before 0.5.0 this also appears, with the right account, if the lights weren't paired at the first start: update, or set `device_refresh` (`DEVICES_REFRESH`) to `always` and restart |
 | `missing secrets/oem.json` from `login` in a container | The image is older than 0.2.1. Pull the latest, or add `--creds /app/secrets/oem.json` |
 | `found Tuya device … on the LAN; if it's a new light, …` | No password is stored, so new lights aren't added automatically. Run [`login`](#without-storing-your-password), then restart. Other brands' Tuya devices also show this once every 30 days |
-| Lights stop responding after re-pairing | Re-pairing changes the key. Run `enbrighten2mqtt login`, or set `DEVICES_REFRESH=always`, then restart |
+| Lights stop responding after re-pairing | Re-pairing changes the key. [Resync](#resyncing-with-the-app), or set `device_refresh` (`DEVICES_REFRESH`) to `always` and restart. Without a stored password, run [`login`](#without-storing-your-password), then restart |
 | No lights discovered | The bridge needs host networking and an interface on the lights' network. Otherwise, [set each light's IP](#setting-a-lights-ip) |
 | A light with its IP set changed address | Pinned IPs are never replaced. The log warns when a rescan finds the light elsewhere. Update or remove its IP |
 | New DIY scene shows as `scene_13` or similar | With the account set, the bridge looks up its name over the next hour (see [Scenes](#scenes)). Without it, run `enbrighten2mqtt scenes import`, then restart |
-| Edited DIY scene is out of date | Run `enbrighten2mqtt scenes import`, or set `DEVICES_REFRESH=always`, then restart |
-| Light connects intermittently | These lights serve one LAN session at a time. Make sure nothing else, such as a second bridge, is connected directly |
+| Edited DIY scene is out of date | [Resync](#resyncing-with-the-app), or run `enbrighten2mqtt scenes import`, then restart |
+| Light keeps going unavailable | See [below](#a-light-keeps-going-unavailable) |
 | More detail needed | Set `LOG_LEVEL=DEBUG`. Debug output can include raw LAN protocol traffic, so review it before sharing |
+
+### A light keeps going unavailable
+
+The two usual causes are weak Wi-Fi and something else using the light's local
+connection. These lights accept one LAN session at a time, so remove them from
+LocalTuya, a second bridge or anything else that connects to them directly.
+
+The numbers in the log's `device … error` lines help narrow it down:
+
+| In the log | Usually means |
+|---|---|
+| `901`, `902`, `905` or `not seen in a LAN scan` | The light didn't answer: weak Wi-Fi, no power, or its one session is taken |
+| `914` now and then, followed by `online` | The same. The connection broke while it was being set up |
+| `914` every time, never `online` | The key is wrong, usually after re-pairing. [Resync](#resyncing-with-the-app) |
+
+The log can't confirm that Wi-Fi is the cause, because the bridge doesn't get the
+light's signal strength. To check, look the light up in your router or access point,
+compare it with a light closer to the access point, and ping it while it's
+unavailable.
 
 ## Development
 

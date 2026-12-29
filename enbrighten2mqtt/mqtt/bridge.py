@@ -17,9 +17,12 @@ HA entities per device, via MQTT discovery:
   - binary_sensor: Connectivity
 JSON command topic `.../set/advanced` remains for automations.
 
+The bridge itself is a HA device too, with a button that resyncs with the account.
+
 A background thread rescans the LAN every `discovery_interval` seconds, so a
-light that moved to a new IP is reconnected promptly and a light newly added to
-the account is picked up (with one login to fetch its key) without a restart.
+light that moved to a new IP is reconnected promptly, and a light newly added to
+the account or re-paired is picked up (with one login to fetch its key) without
+a restart.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ from ..config import Config, DeviceConfig, devices_from_json, pin_device_ip
 from ..codec import eternity as codec
 from ..codec.eternity import Color
 from ..controller import Controller
-from ..local.device import DeviceInfo
+from ..local.device import ERR_KEY, DeviceInfo
 from ..local.discovery import discover, find_device_ip
 from ..scenes import SceneStore, custom_modes
 
@@ -56,10 +59,16 @@ MIRED_MAX = round(1_000_000 / codec.KELVIN_MIN)
 
 MAX_COLORS = 6
 
-# How often unknown Tuya devices on the LAN may prompt an account login, and
-# how long one found not to be on the account is left alone.
+# How often unknown Tuya devices on the LAN, or lights rejecting their key, may
+# prompt an account login, and how long a device found not to be on the account
+# is left alone.
 CLOUD_RECHECK = 3600
 NOT_OURS_TTL = 30 * 24 * 3600
+
+# Key errors since a light last connected that suggest it was re-paired, which
+# changes its key. A poor link causes them with the right key too: one light
+# logged up to 7 before reconnecting.
+KEY_ERRORS = 10
 
 # Waits before each lookup of a scene the light shows by id only, such as a new
 # DIY scene. The app saves one to the cloud only when you finish editing it, so
@@ -169,6 +178,8 @@ class DeviceWorker(threading.Thread):
         self.on_address = on_address    # callback(dev_id, ip) on a new address
         self.online = False
         self.preset_name = ""
+        self.key_errors = 0         # since it last connected
+        self.key_checked = False    # the account has the same key, or can't be asked
 
     def submit(self, fn):
         self.cmds.put(fn)
@@ -180,6 +191,17 @@ class DeviceWorker(threading.Thread):
     def wake(self):
         """Cut short a reconnect wait, e.g. after a rescan found the device."""
         self._wake.set()
+
+    @property
+    def key_rejected(self) -> bool:
+        """The light seems to have a new key that hasn't been looked for yet."""
+        return self.key_errors >= KEY_ERRORS and not self.key_checked
+
+    def set_key(self, key: str):
+        """Use a new key from the next connection on."""
+        self.dcfg.local_key = self.ctrl.info.local_key = key
+        self.key_errors, self.key_checked = 0, False
+        self.wake()
 
     @property
     def pinned_ip(self) -> str:
@@ -240,6 +262,7 @@ class DeviceWorker(threading.Thread):
                     self.on_address(self.dcfg.dev_id, self.ctrl.info.ip)
                 self._last_ip = self.ctrl.info.ip
                 self._set_online(True)
+                self.key_errors, self.key_checked = 0, False
                 backoff = 1.0
                 self._state_changed(self.ctrl.state)
                 log.info("device %s online (proto %s)",
@@ -260,6 +283,8 @@ class DeviceWorker(threading.Thread):
                     time.sleep(0.02)
             except Exception as e:  # noqa: BLE001
                 self._set_online(False)
+                if getattr(e, "code", None) == ERR_KEY:
+                    self.key_errors += 1
                 if not self._ip_from_config:
                     self.ctrl.info.ip = ""  # re-discover on the next attempt
                 log.warning("device %s error: %s; reconnect in %.0fs",
@@ -291,6 +316,7 @@ class Bridge:
         self._stopping = threading.Event()
         self._last_cloud_check = 0.0
         self._unknown_seen: set[str] = set()    # by the last rescan
+        self._sync_lock = threading.Lock()      # held while syncing the account
         self._lookup_lock = threading.Lock()
         self._looking_up = False
         # Unnamed scene -> (lookups done, when the next one is due).
@@ -315,6 +341,8 @@ class Bridge:
         client.publish(f"{self.cfg.mqtt.base_topic}/bridge/availability",
                        "online", retain=True)
         client.subscribe(f"{self.cfg.mqtt.discovery_prefix}/status")
+        client.subscribe(self._t("bridge", "set/resync"))
+        self._publish_bridge_discovery()
         for d in self.cfg.devices:
             self._publish_discovery(d)
             client.subscribe(self._t(d.dev_id, "set/#"))    # also matches `set`
@@ -329,6 +357,10 @@ class Bridge:
         if topic == f"{self.cfg.mqtt.discovery_prefix}/status":
             if payload == "online":     # HA restarted: announce ourselves again
                 self._republish_all()
+            return
+        if topic == self._t("bridge", "set/resync"):
+            # Signing in takes seconds, so not on the MQTT thread.
+            threading.Thread(target=self._resync, daemon=True, name="resync").start()
             return
         # <base_topic>/<dev_id>/set[/<leaf>]; the base topic may have levels
         dev_id, _, leaf = topic[len(self.cfg.mqtt.base_topic) + 1:].partition("/")
@@ -441,6 +473,7 @@ class Bridge:
                 w.submit(w.ctrl.refresh)
 
     def _republish_all(self):
+        self._publish_bridge_discovery()
         for d in list(self.cfg.devices):
             self._publish_discovery(d)
             w = self.workers.get(d.dev_id)
@@ -615,6 +648,25 @@ class Bridge:
         })
         return out
 
+    def _publish_bridge_discovery(self):
+        """Announce the resync button, or remove it if there's no account to use."""
+        conf = ""
+        if self._can_sync():
+            device = {"identifiers": ["enbrighten2mqtt_bridge"],
+                      "manufacturer": "enbrighten2mqtt", "model": "Bridge",
+                      "name": "Enbrighten2MQTT"}
+            if version := _version():
+                device["sw_version"] = version
+            conf = json.dumps({
+                "name": "Resync from Enbrighten app", "icon": "mdi:cloud-refresh",
+                "unique_id": "enbrighten2mqtt_resync", "entity_category": "config",
+                "command_topic": self._t("bridge", "set/resync"),
+                "availability_topic": self._t("bridge", "availability"),
+                "device": device})
+        self.client.publish(
+            f"{self.cfg.mqtt.discovery_prefix}/button/enbrighten2mqtt_resync/config",
+            conf, retain=True)
+
     def _bulb_count(self, dev_id: str) -> int:
         """Bulbs on the strand, from the mask the light reports (dp104 has one
         character per bulb); the 12-bulb default until the light has reported."""
@@ -687,15 +739,53 @@ class Bridge:
         # account lists it, and one found not to be ours isn't checked again
         # for a month, so check only devices two scans in a row have seen.
         steady, self._unknown_seen = unknown & self._unknown_seen, unknown
-        if steady:
-            self._check_account(steady)
+        rejected = {i for i, w in list(self.workers.items()) if w.key_rejected}
+        if steady or rejected:
+            self._check_account(steady, rejected)
+
+    # -- the Enbrighten account ---------------------------------------------
+
+    def sync_account(self) -> bool:
+        """Sign in once and bring the bridge in line with the account: new lights,
+        changed keys and DIY scenes. False if a sync is already running.
+
+        Lights no longer on the account are left alone.
+        """
+        if not self._sync_lock.acquire(blocking=False):
+            return False
+        try:
+            _login_and_cache(self.cfg, self.scenes)
+            for d in _cached_devices(self.cfg.enbrighten.devices_file):
+                w = self.workers.get(d.dev_id)
+                if not w:
+                    self.add_device(d)
+                elif d.local_key and d.local_key != w.dcfg.local_key:
+                    log.info("device %s has a new key; reconnecting", d.dev_id[:8])
+                    w.set_key(d.local_key)
+            return True
+        finally:
+            self._sync_lock.release()
+
+    def _resync(self):
+        """The resync button."""
+        if not self._can_sync():
+            log.warning("can't resync: the Enbrighten account isn't set, or "
+                        "device_refresh is never")
+            return
+        try:
+            if self.sync_account():
+                log.info("resync finished; serving %d light(s)", len(self.workers))
+            else:
+                log.info("already resyncing")
+        except Exception as e:  # noqa: BLE001
+            log.warning("couldn't resync with the Enbrighten account: %s", e)
 
     def _name_scene(self, name: str):
         """The light shows a scene known only by id: look its name up in the app.
 
         Like the check for new lights, never with a `devices:` list in config.
         """
-        if not (self.auto_add and self._can_login()):
+        if not self._can_sync():
             return
         now = time.time()
         with self._lookup_lock:
@@ -726,9 +816,19 @@ class Bridge:
         return bool(eb.email and eb.password and eb.refresh != "never"
                     and Path(eb.oem_creds).exists())
 
-    def _check_account(self, unknown: set[str]):
-        """Unknown devices are on the LAN: fetch keys in case they're new lights."""
-        if not (self.auto_add and self._can_login()):
+    def _can_sync(self) -> bool:
+        """Never with a `devices:` list in config, which means no cloud at all."""
+        return self.auto_add and self._can_login()
+
+    def _check_account(self, unknown: set[str], rejected: set[str] = frozenset()):
+        """Fetch keys, in case unknown devices on the LAN are new lights and lights
+        rejecting their key have been re-paired."""
+        if not self._can_sync():
+            for i in sorted(rejected):
+                log.warning("device %s keeps rejecting its key; if it was re-paired, "
+                            "fetch the new one with `enbrighten2mqtt login` and "
+                            "restart", i[:8])
+                self.workers[i].key_checked = True
             for i in sorted(unknown):
                 log.info("found Tuya device %s on the LAN; if it's a new light, "
                          "fetch its key with `enbrighten2mqtt login` and restart",
@@ -738,16 +838,23 @@ class Bridge:
         if time.time() - self._last_cloud_check < CLOUD_RECHECK:
             return
         self._last_cloud_check = time.time()
-        log.info("found %d unknown Tuya device(s) on the LAN; checking the "
-                 "Enbrighten account for new lights", len(unknown))
+        if unknown:
+            log.info("found %d unknown Tuya device(s) on the LAN; checking the "
+                     "Enbrighten account for new lights", len(unknown))
+        for i in sorted(rejected):
+            log.info("device %s keeps rejecting its key; checking the Enbrighten "
+                     "account in case it was re-paired", i[:8])
         try:
-            _login_and_cache(self.cfg, self.scenes)
+            if not self.sync_account():
+                return
         except Exception as e:  # noqa: BLE001
-            log.warning("couldn't check the account for new lights: %s", e)
+            log.warning("couldn't check the Enbrighten account: %s", e)
             return
-        for d in _cached_devices(self.cfg.enbrighten.devices_file):
-            if d.dev_id not in self.workers:
-                self.add_device(d)
+        for i in rejected:
+            if self.workers[i].key_rejected:    # still, so its key hasn't changed
+                self.workers[i].key_checked = True
+                log.warning("the account has no new key for device %s, so its "
+                            "connection is failing for another reason", i[:8])
         # With no lights yet, the user is still pairing them: a light seen here
         # before it's on the account mustn't be set aside for a month.
         if self.workers:
@@ -876,7 +983,8 @@ def _login_and_cache(cfg: Config, store: SceneStore | None = None) -> None:
     api = _cloud_login(cfg)
     devices = api.devices()
     if not devices:
-        log.warning("%s. Once they're paired, restart to pick them up", NO_LIGHTS)
+        log.warning("%s. Once they're paired, press \"Resync from Enbrighten app\" "
+                    "in Home Assistant, or restart", NO_LIGHTS)
         return
     save_devices(devices, eb.devices_file)
     log.info("fetched %d device(s) -> %s", len(devices), eb.devices_file)
@@ -940,7 +1048,7 @@ def run(config_path: str = "config.yaml") -> None:
     bridge = Bridge(cfg, auto_add=not explicit)
     # With an account to check, keep running: rescans add the lights once they're
     # paired, where exiting would have a restart policy sign in over and over.
-    if not cfg.devices and not bridge._can_login():
+    if not cfg.devices and not bridge._can_sync():
         raise SystemExit(
             "no devices to serve, and no way to fetch them. Set the Enbrighten "
             "account's email and password, and leave device_refresh "

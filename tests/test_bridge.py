@@ -7,9 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from enbrighten2mqtt.cloud.tuya_oem import Device
 from enbrighten2mqtt.config import Config, DeviceConfig, MqttConfig
 from enbrighten2mqtt.codec.eternity import Color, decode_mask
 from enbrighten2mqtt.controller import DeviceState
+from enbrighten2mqtt.local.device import DeviceError
 from enbrighten2mqtt.mqtt import bridge as B
 
 DEV = DeviceConfig(dev_id="devabc", ip="1.2.3.4", local_key="k",
@@ -53,9 +55,11 @@ class FakeCtrl:
 class FakeWorker:
     online = True
     preset_name = ""
+    key_rejected = False
 
     def __init__(self):
         self.ctrl = FakeCtrl()
+        self.dcfg = DeviceConfig(dev_id="devabc", ip="", local_key="k")
         self.stopped = False
 
     def stop(self):
@@ -397,6 +401,188 @@ def test_light_seen_before_it_was_paired_is_added_later(bridge, monkeypatch, tmp
     clock[0] += B.CLOUD_RECHECK
     bridge.rescan()
     assert set(bridge.workers) == {"devnew"}
+
+
+# -- resyncing with the account -----------------------------------------------
+
+BUTTON = "homeassistant/button/enbrighten2mqtt_resync/config"
+
+
+@pytest.fixture
+def cloud(bridge, monkeypatch, tmp_path):
+    """An account set on the bridge, whose lights and scenes the test controls."""
+    eb = bridge.cfg.enbrighten
+    eb.email, eb.password = "a@b.com", "pw"
+    eb.oem_creds = str(tmp_path / "oem.json")
+    Path(eb.oem_creds).write_text("{}")
+
+    class Cloud:
+        lights = [("devabc", "k")]
+        scenes: list = []
+        logins = 0
+
+        def devices(self):
+            return [Device(i, i, key, "", "", None, "", True, {})
+                    for i, key in self.lights]
+
+        def device_properties(self, dev_id):
+            return self.scenes
+
+    c = Cloud()
+
+    def login(cfg):
+        c.logins += 1
+        return c
+    monkeypatch.setattr(B, "_cloud_login", login)
+    monkeypatch.setattr(B.DeviceWorker, "start", lambda self: None)
+    return c
+
+
+def press(bridge):
+    bridge._route("home/lights/bridge/set/resync", "PRESS")
+    _join("resync")
+
+
+def test_resync_button_needs_an_account(bridge, tmp_path):
+    bridge._on_connect(bridge.client, None, None, 0)
+    assert bridge.client.published[BUTTON] == ""        # none, and any old one goes
+
+
+def test_resync_button_is_announced_even_without_lights(bridge, cloud):
+    bridge.workers.clear()
+    bridge.cfg.devices = []
+    bridge._on_connect(bridge.client, None, None, 0)
+    conf = json.loads(bridge.client.published[BUTTON])
+    assert conf["command_topic"] == "home/lights/bridge/set/resync"
+    assert conf["command_topic"] in bridge.client.subscribed
+    assert conf["availability_topic"] == "home/lights/bridge/availability"
+    bridge.auto_add = False             # a `devices:` list means no cloud at all
+    bridge._republish_all()
+    assert bridge.client.published[BUTTON] == ""
+
+
+def test_resync_adds_lights_changes_keys_and_imports_scenes(bridge, cloud):
+    bridge.cfg.devices = [DeviceConfig(dev_id="devabc", ip="", local_key="k")]
+    w = bridge._start_worker(bridge.cfg.devices[0])
+    w.key_errors = 3
+    cloud.lights = [("devabc", "k2"), ("devnew", "k3")]
+    cloud.scenes = [{"name": "Porch", "mode": 19, "effect": 5}]
+    press(bridge)
+    assert cloud.logins == 1
+    assert (w.dcfg.local_key, w.ctrl.dev.info.local_key, w.key_errors) == ("k2", "k2", 0)
+    assert w._wake.is_set()             # reconnects now rather than after a wait
+    assert bridge.workers["devnew"].dcfg.local_key == "k3"
+    assert "homeassistant/light/enbrighten_devnew/config" in bridge.client.published
+    conf = json.loads(bridge.client.published[
+        "homeassistant/select/enbrighten_devabc_scene/config"])
+    assert "Porch" in conf["options"]
+
+
+def test_resync_leaves_unchanged_and_missing_lights_alone(bridge, cloud):
+    w = bridge.workers["devabc"]        # has no set_key, so changing it would fail
+    press(bridge)
+    cloud.lights = []
+    press(bridge)
+    assert cloud.logins == 2 and bridge.workers == {"devabc": w}
+
+
+def test_overlapping_resyncs_sign_in_once(bridge, cloud):
+    with bridge._sync_lock:
+        press(bridge)
+    assert cloud.logins == 0
+    press(bridge)
+    assert cloud.logins == 1
+
+
+def test_failed_resync_is_logged_and_can_be_retried(bridge, cloud, monkeypatch, caplog):
+    with monkeypatch.context() as m:
+        m.setattr(B, "_cloud_login", lambda cfg: 1 / 0)
+        press(bridge)
+    assert "couldn't resync" in caplog.text
+    press(bridge)
+    assert cloud.logins == 1
+
+
+def test_resync_without_an_account_doesnt_sign_in(bridge, caplog):
+    press(bridge)
+    assert "can't resync" in caplog.text
+
+
+# -- re-paired lights ---------------------------------------------------------
+
+@pytest.fixture
+def rejecting(bridge, cloud, monkeypatch):
+    """A light that has failed with `n` key errors, and LAN scans that see it."""
+    bridge.cfg.devices = [DeviceConfig(dev_id="devabc", ip="", local_key="k")]
+    w = bridge._start_worker(bridge.cfg.devices[0])
+    monkeypatch.setattr(B, "discover", lambda: {"devabc": {"ip": "10.0.0.9"}})
+    clock = [1.8e9]
+    monkeypatch.setattr(B.time, "time", lambda: clock[0])
+    return w, clock
+
+
+def test_repaired_light_gets_its_new_key(bridge, cloud, rejecting):
+    w, _ = rejecting
+    cloud.lights = [("devabc", "k2")]
+    w.key_errors = 7                    # seen with the right key, on a poor link
+    bridge.rescan()
+    assert cloud.logins == 0
+    w.key_errors = B.KEY_ERRORS
+    bridge.rescan()
+    assert cloud.logins == 1 and w.ctrl.info.local_key == "k2"
+    assert not w.key_rejected
+
+
+def test_unchanged_key_is_checked_once(bridge, cloud, rejecting, caplog):
+    w, clock = rejecting
+    w.key_errors = B.KEY_ERRORS
+    for _ in range(3):
+        bridge.rescan()
+        clock[0] += B.CLOUD_RECHECK
+    assert cloud.logins == 1
+    assert "no new key" in caplog.text
+
+
+def test_failed_key_check_is_retried_an_hour_later(bridge, cloud, rejecting, monkeypatch):
+    w, clock = rejecting
+    w.key_errors = B.KEY_ERRORS
+    cloud.lights = [("devabc", "k2")]
+    with monkeypatch.context() as m:
+        m.setattr(B, "_cloud_login", lambda cfg: 1 / 0)
+        bridge.rescan()
+    bridge.rescan()
+    assert cloud.logins == 0
+    clock[0] += B.CLOUD_RECHECK
+    bridge.rescan()
+    assert w.ctrl.info.local_key == "k2"
+
+
+def test_rejected_key_without_an_account_is_logged_once(bridge, rejecting, caplog):
+    w, _ = rejecting
+    bridge.cfg.enbrighten.password = None
+    w.key_errors = B.KEY_ERRORS
+    bridge.rescan()
+    bridge.rescan()
+    assert sum("keeps rejecting its key" in r.message for r in caplog.records) == 1
+
+
+def test_worker_counts_key_errors_until_it_connects(monkeypatch):
+    w = make_worker("10.0.0.7")
+    errors = [DeviceError("key", "914"), DeviceError("offline", "905"),
+              DeviceError("key", "914"), RuntimeError("no protocol")]
+    counts = []
+
+    def connect():
+        counts.append(w.key_errors)
+        if errors:
+            raise errors.pop(0)
+    monkeypatch.setattr(w.ctrl, "connect", connect)
+    monkeypatch.setattr(w.ctrl, "pump", w.stop)     # connected: leave the loop
+    monkeypatch.setattr(w, "_sleep", lambda secs: False)
+    w.key_checked = True
+    w.run()
+    assert counts == [0, 1, 1, 2, 2]
+    assert (w.key_errors, w.key_checked) == (0, False)
 
 
 # -- starting -----------------------------------------------------------------

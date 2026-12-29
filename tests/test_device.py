@@ -2,6 +2,7 @@
 
 import pytest
 
+from enbrighten2mqtt.local import device as D
 from enbrighten2mqtt.local.device import DeviceError, DeviceInfo, LocalDevice
 
 EMPTY_REPLY = {"Error": "Unexpected Payload from Device", "Err": "904", "Payload": None}
@@ -44,9 +45,10 @@ def test_empty_reply_keeps_the_session(call):
     lambda d: d.status(), lambda d: d.set_dp(20, True), lambda d: d.receive()])
 def test_real_failure_raises_and_drops_the_session(call):
     dev = make_dev(TIMEOUT)
-    with pytest.raises(DeviceError):
+    with pytest.raises(DeviceError) as e:
         call(dev)
     assert not dev.connected
+    assert e.value.code == "902"
 
 
 def test_idle_receive_is_not_an_error():
@@ -61,3 +63,37 @@ def test_receive_delivers_pushed_dps():
     dev.on_dps = seen.append
     dev.receive()
     assert seen == [{"20": True}]
+
+
+# -- connecting without knowing the protocol version --------------------------
+
+def connect(monkeypatch, replies):
+    """Connect to a light giving replies[version], or timing out."""
+    class Tuya(FakeTuya):
+        def __init__(self, dev_id, ip, key, version):
+            super().__init__(replies.get(version, TIMEOUT))
+
+        def __getattr__(self, name):        # socket options
+            return lambda *a: None
+    monkeypatch.setattr(D.tinytuya, "Device", Tuya)
+    dev = LocalDevice(DeviceInfo("id", "1.2.3.4", "key"))
+    dev.connect()
+    return dev
+
+
+KEY_ERROR = {"Error": "Check device key or version", "Err": "914", "Payload": None}
+
+
+def test_connect_finds_the_version(monkeypatch):
+    # The wrong version gives a key error too, which means nothing if one works.
+    dev = connect(monkeypatch, {3.4: KEY_ERROR, 3.5: {"dps": {}}})
+    assert dev.info.version == 3.5
+
+
+def test_wrong_key_is_told_from_an_unreachable_light(monkeypatch):
+    with pytest.raises(DeviceError) as e:
+        connect(monkeypatch, {3.4: KEY_ERROR, 3.5: KEY_ERROR})
+    assert e.value.code == D.ERR_KEY
+    with pytest.raises(DeviceError) as e:
+        connect(monkeypatch, {})
+    assert e.value.code is None
