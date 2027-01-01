@@ -1,23 +1,24 @@
 # enbrighten2mqtt
 
-Control Enbrighten Eternity (VIBE) landscape and eave lights from Home Assistant
-over your LAN, with no re-pairing. The Tuya cloud is used only to fetch device
-keys and DIY scenes.
+Control Enbrighten Eternity and VIBE outdoor lights (landscape, sphere and eave)
+from Home Assistant over your LAN, with no re-pairing. The Tuya cloud is used
+only to fetch device keys and DIY scenes.
 
 Modeled on [govee2mqtt](https://github.com/wez/govee2mqtt).
 
 > [!NOTE]
-> **Status:** verified on real hardware with one model, Enbrighten Eternity
-> Landscape Lights (`wagmuetuwhn4lgr7`, Tuya LAN protocol 3.5), run as a
-> container and controlled from Home Assistant. Other models, including the
-> eave lights, are untested. See [Supported devices](#supported-devices).
+> **Status:** verified on real hardware with Enbrighten Eternity Landscape
+> Lights (`wagmuetuwhn4lgr7`, Tuya LAN protocol 3.5), Enbrighten VIBE Wi-Fi
+> Sphere Lights (`jlekfjar9shla2q5`), and longer 36- and 72-bulb strands, run as
+> a container or Home Assistant app. Other models are untested. See
+> [Supported devices](#supported-devices).
 
 ## Features
 
 - **Full light control:** on/off, brightness, RGB plus dedicated white, and white
   temperature (2200–6000K)
-- **Effects:** all 21, with adjustable speed and direction
-- **Scenes:** all 58 built-in presets, plus DIY and edited scenes from the app
+- **Effects:** all 24, with adjustable speed and direction
+- **Scenes:** all 70 built-in presets, plus DIY and edited scenes from the app
 - **Colour sequences:** 1–6 colours
 - **Individual bulbs:** on/off for every bulb on the strand (12 on the standard kit;
   longer or cut strands get one switch per bulb the controller reports)
@@ -367,8 +368,8 @@ original scene will otherwise reset it.
 
 Some settings have no visible effect, as in the app:
 
-- Speed does nothing on `solid`, `blocking`, `drift` and `shimmer`.
-- Brightness does nothing on `lightning`.
+- Speed does nothing on `solid`, `blocking`, `drift`, `shimmer`, `clash` and `presto` (or on the `fireworks` and `wizard_welcome` scenes).
+- Brightness does nothing on `lightning`, `wisp`, `clash` and `presto` (or on `fireworks`, `wizard_welcome` and `haunted_hall`).
 - Every Day scenes only support `solid`.
 
 ## Scenes
@@ -377,7 +378,7 @@ The lights can't list their scenes, so the bridge gets them from four places:
 
 | Source | Where it comes from | Keeping it up to date |
 |---|---|---|
-| **Built-in** | The 58 presets from the app's Celebration, Every Day and Game Day tabs | Included with the bridge |
+| **Built-in** | The 70 presets from the app's Celebration, Every Day, Game Day and Entertainment tabs | Included with the bridge |
 | **DIY and edited** | The app's cloud storage, read when the bridge logs in | New DIY scenes are looked up automatically (see below). For edits, [resync](#resyncing-with-the-app) |
 | **Learned** | Any unknown scene the light reports, saved with a name like `scene_2a` | Automatic. Takes the app's name once the bridge finds it, or [rename it](#mqtt-topics) yourself |
 | **Saved presets** | Saved from Home Assistant with Save preset | Stored on the bridge only, so they don't appear in the app |
@@ -448,20 +449,30 @@ In a container, prefix them with `docker exec -it enbrighten2mqtt` (or
 
 ## Supported devices
 
-**Tested:** Enbrighten Eternity Landscape Lights, product ID `wagmuetuwhn4lgr7`,
-Tuya LAN protocol 3.5.
+Tested on real hardware:
 
-Other lights may partly work:
+| Model | Product ID | Notes |
+|---|---|---|
+| Enbrighten Eternity Landscape Lights | `wagmuetuwhn4lgr7` | Tuya LAN protocol 3.5; 12-bulb standard kit (extended and cut strands supported) |
+| Enbrighten VIBE Wi-Fi Sphere Lights (57 ft, 12 lights) | `jlekfjar9shla2q5` | Same `dp106` protocol; confirmed on the Home Assistant app ([#4](https://github.com/ctrought/enbrighten2mqtt/issues/4)) |
+
+Longer Eternity kits (36- and 72-bulb strands) are also confirmed working with
+variable bulb counts ([#3](https://github.com/ctrought/enbrighten2mqtt/pull/3));
+their product IDs haven't been recorded yet.
+
+Other Enbrighten Eternity / VIBE models that use the same `dp106` protocol may
+work out of the box, and other lights may partly work:
 
 - **Works with any device on your account:** login, key retrieval, LAN discovery,
   protocol version detection and the MQTT plumbing.
-- **Specific to this model:** how the light's state is encoded. The Eternity packs
-  nearly everything into one value (`dp106`). Other Tuya lights use different
-  datapoints, so colours and effects won't map correctly without their own codec.
-  Basic on/off may work, but it's unverified.
+- **Specific to the `dp106` models:** how the light's state is encoded. These
+  lights pack nearly everything into one value (`dp106`). Other Tuya lights use
+  different datapoints, so colours and effects won't map correctly without their
+  own codec. Basic on/off may work, but it's unverified.
 
-The bridge currently treats every device on your account as this model. To add
-another, see [Adding support for a new device](docs/adding-devices.md).
+The bridge currently treats every device on your account as a `dp106` light. If
+you've tested another model — or want to add support for one with a different
+protocol — see [Adding support for a new device](docs/adding-devices.md).
 
 ## Limitations
 
@@ -563,7 +574,8 @@ Protocol details are in [`PROTOCOL.md`](PROTOCOL.md).
 ## AI disclosure
 
 Built with substantial AI assistance (Claude Code). I directed the work and tested
-it on my own Eternity Landscape Lights. Other models are untested.
+it on my own Eternity Landscape Lights. Other models have been confirmed by
+contributors (see [Supported devices](#supported-devices)).
 
 ## Legal
 

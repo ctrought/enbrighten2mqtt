@@ -4,9 +4,11 @@ This guide explains how to work out what another Tuya-based light sends over the
 LAN, and how to add it to the bridge.
 
 > [!IMPORTANT]
-> The bridge only supports one model today, and treats **every** device on your
-> account as that model. There's no per-model selection yet, so the first new model
-> also has to add it. See [Step 5](#step-5-select-the-codec-by-product).
+> The bridge only has one codec today (the Eternity `dp106` protocol, which
+> several Enbrighten Eternity and VIBE models share) and treats **every** device
+> on your account with it. There's no per-model codec selection yet, so the first
+> model that needs a different protocol also has to add it. See
+> [Step 5](#step-5-select-the-codec-by-product).
 
 ## What's reusable
 
@@ -163,8 +165,11 @@ Then run the bridge against the real device and check that:
 
 ## Step 7: Share it
 
-Open a pull request with your code, tests and protocol notes. To request support
-without writing code, open an issue with:
+Open a pull request with your code, tests and protocol notes. If another
+Enbrighten model already works out of the box with the `dp106` codec, open an
+issue with its model name and product ID (`model_id` in Home Assistant) so we
+can add it to `MODEL_NAMES` and the supported list. To request support for a
+different protocol without writing code, open an issue with:
 
 - The model name and where you bought it
 - The product ID, category and protocol version

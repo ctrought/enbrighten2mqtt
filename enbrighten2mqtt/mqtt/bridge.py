@@ -49,7 +49,10 @@ from ..scenes import SceneStore, custom_modes
 
 log = logging.getLogger("enbrighten2mqtt.bridge")
 
-MODEL_NAMES = {"wagmuetuwhn4lgr7": "Eternity Landscape Lights"}
+MODEL_NAMES = {
+    "wagmuetuwhn4lgr7": "Eternity Landscape Lights",
+    "jlekfjar9shla2q5": "VIBE Sphere Lights",
+}
 
 _HEX_COLOR = "#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?"
 COLORS_PATTERN = rf"^{_HEX_COLOR}(?:, *{_HEX_COLOR}){{0,5}}$"

@@ -88,6 +88,9 @@ def test_device_block_is_friendly(bridge):
     assert block["name"] == "Eternity Landscape Lights 2"
     assert block["model"] == "Eternity Landscape Lights"
     assert block["model_id"] == "wagmuetuwhn4lgr7"
+    sphere = DeviceConfig(dev_id="devsph", ip="1.2.3.5", local_key="k",
+                          name="Sphere Lights", product_id="jlekfjar9shla2q5")
+    assert bridge._device_block(sphere)["model"] == "VIBE Sphere Lights"
 
 
 def test_all_entities_discovered(bridge):

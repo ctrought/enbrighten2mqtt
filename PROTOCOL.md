@@ -1,11 +1,13 @@
 # Enbrighten Eternity — dp106 protocol
 
-Device: productId `wagmuetuwhn4lgr7`, Tuya LAN protocol 3.5, category `dj`.
+Devices: Enbrighten Eternity Landscape Lights (`wagmuetuwhn4lgr7`, Tuya LAN
+protocol 3.5, category `dj`); also confirmed on Enbrighten VIBE Wi-Fi Sphere
+Lights (`jlekfjar9shla2q5`) and 36-/72-bulb Eternity strands.
 Only 5 DPs exist. Everything (color, white, scenes, effects, speed, brightness)
 is packed into **dp106**.
 
 Sources: driving the device live, plus the app's own control panel, a Tuya
-mini-app (`0.0.5`, built 2025-10-28). Its bundle holds the encoder, preset table
+mini-app (`0.0.6`). Its bundle holds the encoder, preset table
 and effect table, and on an Android device with the app installed it's under
 `Android/data/com.enbrighten.smart/files/Godzilla/MiniApp/`.
 
@@ -51,21 +53,25 @@ ff 00 01f4 03e8 1#00ff0000#000000ff     2 colors RED+BLUE
 Solid=00, Twinkle=01, Strobe=02, Pulse=03, WaveChase=04, Chase=05, Wave=06,
 FadeShift=07, Lightning=08, Flame=09, Stacking=0a, Chain=0b, Blocking=0c,
 Shuffle=0d, Collide=10, Vibe=11, Morph=12, Drift=13, Thunderstorm=14, Shimmer=15,
-FadeMelt=16.
+FadeMelt=16, Wisp=17, Clash=18, Presto=19.
 
-The panel disables its speed slider for Solid, Blocking, Drift and Shimmer, and its
-brightness slider for Lightning. Ids 0e and 0f aren't offered as effects, but the
-It's Alive and Halloween presets use them.
+The panel disables its speed slider for Solid, Blocking, Drift, Shimmer, Clash
+and Presto (plus the Fireworks and Wizard Welcome scenes), and its brightness
+slider for Lightning, Wisp, Clash and Presto (plus Fireworks, Wizard Welcome and
+Haunted Hall). Ids 0e and 0f aren't offered as effects, but the Frankenstein and
+Halloween presets use them.
 
 ### Scene ids (B0)
 | Range | Use |
 |---|---|
-| 2–17, 48–64 | built-in Celebration presets |
+| 2–17, 48–62, 64–72 | built-in Celebration presets (Stormy Night moved 63 → 72 in 0.0.6) |
 | 18–47 | DIY, Celebration tab |
 | 101–106 | DIY, Game Day tab |
 | 107–127 | built-in Game Day presets |
 | 151–156 | DIY, Every Day tab |
 | 157–165 | built-in Every Day presets |
+| 201–205 | built-in Entertainment presets |
+| 206–210 | DIY, Entertainment tab |
 
 The full list is `SCENE_PAYLOADS` in `codec/eternity.py`. B1 and speed in a preset
 are defaults that can be edited, so **B0 alone identifies a scene**: the device was

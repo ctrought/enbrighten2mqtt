@@ -52,6 +52,20 @@ class SceneStore:
         # Older versions kept a learned name beside the imported one for an id.
         self._drop_learned({_scene_id(self._scenes[n]): n
                             for n in self._imported if n in self._scenes})
+        # Drop unnamed learned scenes/effects now covered by the built-in tables.
+        for name, payload in list(self._scenes.items()):
+            sid = _scene_id(payload)
+            if (name not in self._imported and name == _learned_name(sid)
+                    and sid in codec.SCENE_ID_TO_NAME):
+                del self._scenes[name]
+                self._masks.pop(name, None)
+                log.info("learned scene %s is now built-in %r",
+                         name, codec.SCENE_ID_TO_NAME[sid])
+        for name, eid in list(self._effects.items()):
+            if name == f"fx_{eid:02x}" and eid in codec.EFFECTS_INV:
+                del self._effects[name]
+                log.info("learned effect %s is now built-in %r",
+                         name, codec.EFFECTS_INV[eid])
 
     def _changed(self) -> None:
         if self.path:

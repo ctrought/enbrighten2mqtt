@@ -47,7 +47,8 @@ def test_scene_encode_decode():
 
 
 def test_all_effects_known():
-    assert len(EFFECTS) == 21 and EFFECTS["fade_melt"] == 0x16
+    assert len(EFFECTS) == 24 and EFFECTS["presto"] == 0x19
+    assert EFFECTS["wisp"] == 0x17 and EFFECTS["clash"] == 0x18
 
 
 def test_mask_roundtrip():
@@ -106,9 +107,12 @@ def test_catalogue_matches_captures():
     # Payloads captured from hardware before the app's table was found.
     for name, raw in {"bubbly": "3301012c03e8", "mardi_gras": "060c01f403e8",
                       "love": "0701012c03e8", "rainbow": "0301012c03e8",
-                      "clover": "0900006403e8"}.items():
+                      "clover": "0900006403e8", "bunny_hop": "421200c803e8",
+                      "lunar_glow": "4509006403e8", "haunted_hall": "4617006403e8",
+                      "fireworks": "471801f403e8", "stormy_night": "4814032003e8",
+                      "wizard_welcome": "c91901f403e8", "badger": "ca1501f403e8"}.items():
         assert SCENE_PAYLOADS[name] == raw
-    assert len(SCENE_PAYLOADS) == 58
+    assert len(SCENE_PAYLOADS) == 70
     ids = [p[:2] for p in SCENE_PAYLOADS.values()]
     assert len(set(ids)) == len(ids) and "ff" not in ids
 

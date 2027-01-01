@@ -152,3 +152,29 @@ def test_mistakenly_learned_color_state_is_dropped(tmp_path):
                                         "scene_2a": "2a07012c03e8"}}))
     names = SceneStore(str(p)).scene_names()
     assert "scene_00" not in names and "scene_2a" in names
+
+
+def test_learned_entries_now_builtin_are_dropped_on_load(tmp_path):
+    p = tmp_path / "scenes.json"
+    p.write_text(json.dumps({
+        "scenes": {
+            "scene_47": "471801f403e8",
+            "My Lunar": "4509006403e8",
+            "scene_2a": "2a07012c03e8",
+        },
+        "effects": {
+            "fx_17": 0x17,
+            "My Clash": 0x18,
+            "fx_1f": 0x1f,
+        },
+    }))
+    store = SceneStore(str(p))
+    assert "scene_47" not in store.scene_names()
+    assert store.scene_for("471801f403e8") == "fireworks"
+    assert "My Lunar" in store.scene_names()
+    assert store.scene_for("4509006403e8") == "My Lunar"
+    assert "scene_2a" in store.scene_names()
+    assert "fx_17" not in store.effect_names()
+    assert store.effect_for(0x17) == "wisp"
+    assert "My Clash" in store.effect_names()
+    assert "fx_1f" in store.effect_names()

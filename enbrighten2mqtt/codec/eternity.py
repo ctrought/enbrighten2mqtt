@@ -35,7 +35,7 @@ EFFECTS = {
     "lightning": 0x08, "flame": 0x09, "stacking": 0x0a, "chain": 0x0b,
     "blocking": 0x0c, "shuffle": 0x0d, "collide": 0x10, "vibe": 0x11,
     "morph": 0x12, "drift": 0x13, "thunderstorm": 0x14, "shimmer": 0x15,
-    "fade_melt": 0x16,
+    "fade_melt": 0x16, "wisp": 0x17, "clash": 0x18, "presto": 0x19,
 }
 EFFECTS_INV = {v: k for k, v in EFFECTS.items()}
 
@@ -43,17 +43,22 @@ EFFECTS_INV = {v: k for k, v in EFFECTS.items()}
 # (mode, effect, speed, dimming); names are its English labels. See PROTOCOL.md.
 SCENE_PAYLOADS = {
     # Celebration
-    "bubbly": "3301012c03e8", "mardi_gras": "060c01f403e8", "love": "0701012c03e8",
-    "rainbow": "0301012c03e8", "clover": "0900006403e8", "spring": "0a00012c03e8",
-    "july_4th": "040c012c03e8", "fall": "080500c803e8", "witches_brew": "100900c803e8",
-    "frankenstein": "110e01f403e8", "halloween": "020f01f403e8",
+    "bubbly": "3301012c03e8", "fireworks": "471801f403e8",
+    "mardi_gras": "060c01f403e8", "lunar_glow": "4509006403e8",
+    "love": "0701012c03e8", "xoxo": "4307012c03e8",
+    "rainbow": "0301012c03e8", "clover": "0900006403e8",
+    "spring": "0a00012c03e8", "bunny_hop": "421200c803e8",
+    "july_4th": "040c012c03e8", "patriotic": "4401012c03e8",
+    "fall": "080500c803e8", "harvest_glow": "411200c803e8",
+    "witches_brew": "100900c803e8", "frankenstein": "110e01f403e8",
+    "halloween": "020f01f403e8", "haunted_hall": "4617006403e8",
     "winter_wonderland": "300101f403e8", "candy_cane": "310d01f403e8",
     "classic_christmas": "3205012c03e8", "christmas": "0505012c03e8",
     "santas_helper": "3a15012c03e8", "tropical_vibes": "3912019003e8",
     "fiesta_glow": "4005019003e8", "high_tide": "340400c803e8",
     "cosmic": "3504012c03e8", "mermaid": "361501f403e8", "aurora": "371301f403e8",
     "tranquil": "3801006403e8", "chroma": "3b0501f403e8", "solar_flare": "3c0901f403e8",
-    "hero": "3d0b032003e8", "pop_art": "3e04012c03e8", "stormy_night": "3f14032003e8",
+    "hero": "3d0b032003e8", "pop_art": "3e04012c03e8", "stormy_night": "4814032003e8",
     # EveryDay
     "welcome_home_warm_white": "9d00000003e8",
     "welcome_home_cool_white": "9e00000003e8", "welcome_home_daylight": "9f00000003e8",
@@ -71,6 +76,9 @@ SCENE_PAYLOADS = {
     "purple_gold": "7a0c000003e8", "purple_white": "7b0c000003e8",
     "purple_silver": "7c0c000003e8", "purple_yellow": "7d0c000003e8",
     "purple_teal": "7e0c000003e8", "orange_white": "7f0c000003e8",
+    # Entertainment
+    "wizard_welcome": "c91901f403e8", "badger": "ca1501f403e8",
+    "griffin": "cb0900fa03e8", "viper": "cc1500fa03e8", "raven": "cd05012c03e8",
 }
 # scene id (B0) -> name, for decoding device state back to a name.
 SCENE_ID_TO_NAME = {int(p[0:2], 16): n for n, p in SCENE_PAYLOADS.items()}
